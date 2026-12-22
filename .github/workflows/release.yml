@@ -1,0 +1,35 @@
+name: Release
+
+# Push a tag like v0.4.0 to build Copperline-v0.4.0.zip and attach it to a GitHub release.
+# Test versions: tag like v0.4.0-beta1 (with the same text after "## Version:" in the TOC).
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches the TOC version
+        run: |
+          TOC_VERSION=$(grep -m1 '^## Version:' Copperline/Copperline.toc | sed 's/^## Version: *//' | tr -d '\r')
+          if [ "v$TOC_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "Copperline.toc says $TOC_VERSION but the tag is $GITHUB_REF_NAME"
+            exit 1
+          fi
+
+      - name: Package
+        run: zip -r "Copperline-${GITHUB_REF_NAME}.zip" Copperline -x '*.DS_Store'
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: Copperline-*.zip
+          generate_release_notes: true
+          # A tag with a hyphen (v0.4.0-beta1) is published as a pre-release, not as the latest version.
+          prerelease: ${{ contains(github.ref_name, '-') }}

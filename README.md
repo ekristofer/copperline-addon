@@ -2,12 +2,33 @@
 
 Lightweight World of Warcraft: Forever addon for following auction house prices, built on Goldwright's data.
 
-- **Watchlist** with price history charts, the best time to post, and drag to reorder.
-- **Widget** on screen with the first five items, as a small list with charts or a one-line strip.
-- **High and Low**: each price against its average over the 7 days before.
-- **Scanner**: every fast-selling item that is High or Low now.
+![The watchlist with a price chart](docs/watchlist.png)
 
 Needs Goldwright and its data pack for your region and realm type. Copperline only reads their tables; no Goldwright code or data is included.
+
+## What it does
+
+### Watchlist
+Follow the items you care about, with price charts for 7, 30 or 90 days, or everything Copperline has saved. It keeps its own history of your items beyond Goldwright's 30 days. Drag to reorder.
+
+Each price is compared with its average over the 7 days before: **High** is more than 30% above, **Low** at least 15% below.
+
+### Scanner
+Every item that sells at least 50 a day and is High or Low now, with sales per day and days of stock. Click one for its chart, or + to add it to your watchlist. A hint about where to look, not advice on what to buy.
+
+![The Scanner](docs/scanner.png)
+
+### Best time to post
+Prices and units listed by hour of the day, in your own time, with the four quietest hours marked.
+
+![Best time to post](docs/best-time-to-post.png)
+
+### Widget
+The first five items of your watchlist on screen, as a small list with charts or a one-line strip. Click an item to open its chart; Shift-drag to move.
+
+![The widget as a list with charts](docs/widget-charts.png)
+
+![The widget as a strip](docs/widget-strip.png)
 
 ## Install
 Copy the `Copperline` folder to `World of Warcraft/_forever_/Interface/AddOns` and restart the game.
