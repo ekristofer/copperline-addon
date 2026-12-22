@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Copperline
+## Notes: Price charts for the items on your watchlist. Uses Goldwright's auction data.
+## Author: Kristofer
+## Version: 0.4.0
+## Category: Auction House
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## OptionalDeps: Goldwright
+## SavedVariables: CopperlineDB
+## AddonCompartmentFunc: Copperline_OnAddonCompartmentClick
+
+Data.lua
+Chart.lua
+Window.lua
+Scanner.lua
+Widget.lua
+Core.lua

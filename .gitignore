@@ -1,0 +1,11 @@
+# macOS / Windows clutter
+.DS_Store
+Thumbs.db
+
+# Build output
+*.zip
+dist/
+__pycache__/
+
+# Goldwright's data, copied here to run the tests: not ours to publish
+/goldwright-data/
