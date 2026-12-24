@@ -42,20 +42,29 @@ function W:IsMouseOver() return false end
 function W:SetText(t) self.text = t and tostring(t) or ""; if self.kind == "EditBox" then self:Run("OnTextChanged") end end
 function W:GetText() return self.text or "" end
 function W:SetFocus() self.focus = true end
+function W:HighlightText() self.marked = true end
 function W:ClearFocus() self.focus = false end
 function W:HasFocus() return self.focus end
 function W:SetTextColor(r, g, b) self.color = { r, g, b } end
 function W:SetJustifyH(j) self.justify = j end
 function W:SetWordWrap(v) self.wrap = v end
 function W:SetColorTexture(r, g, b, a) self.color = { r, g, b, a or 1 } end
+function W:SetVertexOffset(i, x, y) self.vo = self.vo or {}; self.vo[i] = { x, y } end
+function W:SetGradient(_, a, b) self.grad = { a, b } end
+function W:SetFont(_, size) self.fontSize = size end
+function W:GetHeight() return self.h end
+function W:EnableMouse(v) self.mouse = v end
 function W:SetTexture(t) self.texture = t end
 function W:SetNormalTexture(t) self.texture = t end
 function W:SetBackdropColor(r, g, b, a) self.bg = { r, g, b, a or 1 } end
 function W:SetBackdropBorderColor(r, g, b, a) self.edge = { r, g, b, a or 1 } end
 function W:SetAlpha(a) self.alpha = a end
 function W:SetFrameStrata(s) self.strata = s end
-function W:GetFrameLevel() return 1 end
-function W:GetEffectiveScale() return 1 end
+function W:SetFrameLevel(n) self.level = n end
+function W:GetFrameLevel() return self.level or 1 end
+function W:SetScale(s) self.scale = s end
+function W:GetScale() return self.scale or 1 end
+function W:GetEffectiveScale() local s, w = 1, self; while w do s = s * (w.scale or 1); w = w.parent end return s end
 function W:SetThickness(t) self.thick = t end
 function W:SetStartPoint(p, rel, x, y) self.from = { p, rel, x, y } end
 function W:SetEndPoint(p, rel, x, y) self.to = { p, rel, x, y } end
@@ -67,7 +76,7 @@ function W:RegisterEvent(e) self.events = self.events or {}; self.events[e] = tr
 function W:GetLeft() return (Mock.Rect(self)) end
 function W:GetTop() local _, b, _, h = Mock.Rect(self); return b + h end
 function W:GetStringWidth() return self.w > 0 and self.w or #((self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6 end
-function W:GetCenter() return 0, 0 end
+function W:GetCenter() local l, b, w, h = Mock.Rect(self); return l + w / 2, b + h / 2 end
 
 UIParent = new("Frame"); UIParent.w, UIParent.h = 1600, 900
 Minimap = new("Frame", UIParent); Minimap:SetSize(140, 140); Minimap:SetPoint("TOPRIGHT")
@@ -87,6 +96,8 @@ GameTooltip = CreateFrame("Frame"); GameTooltip.lines = {}
 function GameTooltip:SetText(t) self.lines = { t } end
 function GameTooltip:AddLine(t) table.insert(self.lines, t) end
 function GameTooltip:SetHyperlink(l) self.link = l end
+GameFontHighlight = { GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "" end }
+function CreateColor(r, g, b, a) return { r, g, b, a } end
 UISpecialFrames, SlashCmdList, ITEM_QUALITY_COLORS = {}, {}, nil
 tinsert, strtrim = table.insert, function(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 time, date = os.time, os.date
@@ -104,8 +115,23 @@ function SetPortraitToTexture() end
 function print(m) table.insert(Mock.prints, m) end
 Enum = { GameRule = { PvPRuleset = 1, RPRuleset = 2 } }
 C_GameRules = { IsGameRuleActive = function(r) return r == 1 end }
-C_Timer = { After = function(_, f) table.insert(Mock.timers, f) end, NewTicker = function(_, f) Mock.tick = f end }
-C_Item = { GetItemInfo = function() end, GetItemIconByID = function(id) return id end }
+C_Timer = { After = function(_, f) table.insert(Mock.timers, f) end, NewTicker = function(s, f)
+    if s ~= 1 then Mock.tick = f return {} end
+    Mock.second = f; return { Cancel = function() Mock.second = nil end } end }
+-- bags: Mock.bag = { { id, count, bound }, ... } in the backpack
+Mock.bag, Mock.zone = {}, "Felwood"
+C_Container = {
+    GetContainerNumSlots = function(b) return b == 0 and not Mock.loading and 40 or 0 end,
+    GetContainerItemInfo = function(b, s) local i = b == 0 and Mock.bag[s]; return i and { itemID = i[1], stackCount = i[2], isBound = i[3] or false } or nil end }
+function GetRealZoneText() return Mock.zone end
+function GetMoney() return Mock.money or 0 end
+-- vendor prices: Mock.vendor[id]
+Mock.vendor = {}
+function UnitIsAFK() return Mock.afk or false end
+function UnitName() return Mock.player or "Lucy" end
+function W:SetChecked(v) self.checked = v end
+function W:GetChecked() return self.checked end
+C_Item = { GetItemInfo = function(id) if Mock.vendor[id] then return "Item " .. id, nil, 1, 1, 1, "", "", 1, "", 1, Mock.vendor[id] end end, GetItemIconByID = function(id) return id end }
 C_AddOns = { LoadAddOn = function(n) Mock.loaded = Mock.loaded or {}; Mock.loaded[n] = (Mock.loaded[n] or 0) + 1; if Mock.OnLoad then Mock.OnLoad(n) end return true end }
 ChatFrameUtil = { InsertLink = function() end }
 function hooksecurefunc(t, k, f) local o = t[k]; t[k] = function(...) o(...); f(...) end end

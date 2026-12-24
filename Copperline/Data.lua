@@ -23,11 +23,16 @@ function D.DayOf(t) return math.floor(t / DAY) end
 
 local RULESETS = { [""] = "Normal", P = "PvP", R = "Roleplay", RP = "RoleplayPvP" }
 
-local function ruleset()
+local function ruleset(region)
     local forced = GoldwrightDB and GoldwrightDB.rulesetOverride
     if type(forced) == "string" then return (forced:gsub("%s+", "")) end
     local rules = Enum and Enum.GameRule
-    if not (rules and C_GameRules and C_GameRules.IsGameRuleActive) then return "Normal" end
+    if not (rules and rules.PvPRuleset and C_GameRules and C_GameRules.IsGameRuleActive) then
+        -- hidden by the game: what you answered when Goldwright asked
+        local answers, name = GoldwrightDB and GoldwrightDB.charRulesets, UnitName("player")
+        local chosen = answers and name and answers[region .. "/" .. name]
+        return type(chosen) == "string" and chosen:gsub("%s+", "") or "Normal"
+    end
     local function active(rule)
         if rule == nil then return false end
         local ok, on = pcall(C_GameRules.IsGameRuleActive, rule)
@@ -40,7 +45,7 @@ end
 function D.House()
     if not D.house then
         local region = (GetCurrentRegionName and GetCurrentRegionName()) or "EU"
-        local pack = region .. "_" .. ruleset()
+        local pack = region .. "_" .. ruleset(region)
         local side = UnitFactionGroup("player") == "Horde" and "H" or "A"
         D.house = { pack = pack, side = side, key = pack .. ":" .. side }
     end
@@ -244,15 +249,41 @@ function D.RecordAll()
     for _, w in ipairs(CL.db.watch) do D.Record(w.id) end
 end
 
--- Forgets an item's history in every house (when it leaves the watchlist).
-function D.Forget(id)
-    for _, items in pairs(CL.db.prices) do items[id] = nil end
+-- The first day of the watched items' own history, how many items have one without being watched, and how many prices
+-- are kept in all.
+-- It is kept when an item leaves the watchlist, so it is still there if you add it again.
+function D.Kept()
+    local first, stale, all = nil, {}, 0
+    for _, items in pairs(CL.db.prices) do
+        for id, days in pairs(items) do
+            local watched = D.Watching(id)
+            if not watched then stale[id] = true end
+            for day in pairs(days) do
+                all = all + 1
+                if watched then first = math.min(first or day, day) end
+            end
+        end
+    end
+    local n = 0
+    for _ in pairs(stale) do n = n + 1 end
+    return first, n, all
+end
+
+function D.ClearUnwatched()
+    for _, items in pairs(CL.db.prices) do
+        for id in pairs(items) do if not D.Watching(id) then items[id] = nil end end
+    end
 end
 
 -- The last `range` days (nil = everything) as { { day, price }, ... }, oldest first.
--- An item that isn't watched has only what the pack holds.
+-- An item that isn't watched has what the pack holds, and what was kept from when it was.
 function D.Series(id, range)
-    local days = store(id) or addDays({}, id)
+    local days = store(id)
+    if not days or not D.Watching(id) then
+        local all = {}
+        for day, price in pairs(days or {}) do all[day] = price end
+        days = addDays(all, id)
+    end
     local out = {}
     local from = range and D.DayOf(D.Now()) - range or 0
     for day, price in pairs(days) do
@@ -279,10 +310,9 @@ end
 -- High or low: today's price against the average of the 7 days before it
 ---------------------------------------------------------------------------
 
-D.HIGH, D.LOW = 0.30, -0.15     -- tested 22 Dec 2026 on the EU PvP Alliance history
 D.MIN_DAYS = 5                  -- of the 7 days, how many must be known
 D.MAX_AGE = 2 * DAY             -- older prices say nothing about now
-D.MIN_SOLD, D.MIN_PRICE = 50, 100 -- the Scanner: confirmed sales per day, price in copper
+D.MIN_PRICE = 100               -- the Scanner: in copper; how much must sell is a setting
 
 -- { price, avg, dev, level, units, sold, stock } or nil without enough recent days.
 -- dev: -0.2 = 20% below; level: "high", "low" or "normal"; stock: units listed / sold per day.
@@ -294,32 +324,33 @@ function D.Signal(id)
     local s = pack and side(pack.hist, id)
     local list, first = s and unpack36(s), s and D.DayOf(pack.histFrom)
     for day = today - 7, today - 1 do
-        local price = own and own[day] or list and list[day - first + 1]
+        local price = list and list[day - first + 1] or own and own[day]
         if price then sum, n = sum + price, n + 1 end
     end
     if n < D.MIN_DAYS then return nil end
     local avg, sold = sum / n, D.SoldPerDay(id)
     local dev = now.price / avg - 1
     return { id = id, price = now.price, avg = avg, dev = dev, units = now.units, sold = sold,
-        level = dev > D.HIGH + 1e-9 and "high" or dev <= D.LOW and "low" or "normal",
+        level = dev > CL.Get("high") / 100 + 1e-9 and "high" or dev <= -CL.Get("low") / 100 and "low" or "normal",
         stock = now.units and sold and sold > 0 and now.units / sold or nil }
 end
 
 -- Every fast-selling item that is high or low: { high = {...}, low = {...}, checked }, most gold first.
--- Kept until there is a new pack or scan.
+-- Kept until there is a new pack or scan, or the settings change.
 function D.Scan()
     local pack = D.Pack()
     local out = { high = {}, low = {}, checked = 0 }
     if not pack then return out end
     local stamp = pack.version .. ":" .. (GoldwrightScans and GoldwrightScans.lastDataAt or 0) .. ":" .. (D.PricesAt() or 0)
-        .. ":" .. math.floor(D.Now() / 3600)
+        .. ":" .. math.floor(D.Now() / 3600) .. ":" .. table.concat({ CL.Get("high"), CL.Get("low"), CL.Get("sold") }, ":")
     if D.scan and D.scan.stamp == stamp then return D.scan end
     out.stamp = stamp
+    local least = CL.Get("sold")
     for id in pairs(pack.hist) do
         local s = type(id) == "number" and side(pack.items, id)
         local v = s and unpack36(s)
         -- confirmed sales first: it leaves few items to work out
-        if v and (v[9] or 0) / 10 >= D.MIN_SOLD then
+        if v and (v[9] or 0) / 10 >= least then
             local signal = D.Signal(id)
             if signal and signal.avg >= D.MIN_PRICE then
                 -- roughly the gold a day in the gap to normal; capped, so a few absurd listings don't lead
@@ -353,8 +384,7 @@ local function names()
 end
 
 function D.Name(id)
-    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local name = get and get(id)
+    local name = CL.ItemInfo(id)
     if name then return name end
     local n = names()
     return (n and n[id]) or ("Item " .. id)
@@ -412,5 +442,4 @@ function D.Unwatch(id)
     local i = D.Watching(id)
     if not i then return end
     table.remove(CL.db.watch, i)
-    D.Forget(id)
 end

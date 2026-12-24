@@ -7,23 +7,14 @@ local S = { ROWS = 11 }
 CL.Scanner = S
 
 local ROW_H, SIDE_W = 27, 362
-local WHITE = "Interface\\Buttons\\WHITE8x8"
+local text = CL.Text
 local COLS = { price = -160, dev = -112, sold = -62, stock = -26 } -- right edges, from the right
-
-local function text(parent, font, justify)
-    local fs = parent:CreateFontString(nil, "OVERLAY", font)
-    fs:SetJustifyH(justify or "LEFT")
-    if fs.SetWordWrap then fs:SetWordWrap(false) end
-    return fs
-end
 
 local function createRow(side, i)
     local r = CreateFrame("Button", nil, side)
     r:SetSize(SIDE_W - 2, ROW_H)
     r:SetPoint("TOPLEFT", 1, -62 - (i - 1) * ROW_H)
-    local hl = r:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.06)
+    CL.Highlight(r)
     r.icon = r:CreateTexture(nil, "ARTWORK")
     r.icon:SetSize(20, 20)
     r.icon:SetPoint("LEFT", 8, 0)
@@ -63,11 +54,8 @@ local function createRow(side, i)
     return r
 end
 
-local function createSide(parent, x, title, sub, color)
-    local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    f:SetBackdropColor(0.06, 0.045, 0.03, 0.6)
-    f:SetBackdropBorderColor(0.62, 0.47, 0.24, 0.5)
+local function createSide(parent, x, title, color)
+    local f = CL.Panel(parent)
     f:SetPoint("TOPLEFT", x, 0)
     f:SetPoint("BOTTOMLEFT", x, 0)
     f:SetWidth(SIDE_W)
@@ -77,9 +65,8 @@ local function createSide(parent, x, title, sub, color)
     f.title:SetTextColor(color[1], color[2], color[3])
     f.count = text(f, "GameFontDisableSmall", "RIGHT")
     f.count:SetPoint("TOPRIGHT", -9, -10)
-    local note = text(f, "GameFontDisableSmall")
-    note:SetPoint("TOPLEFT", 9, -26)
-    note:SetText(sub)
+    f.note = text(f, "GameFontDisableSmall")
+    f.note:SetPoint("TOPLEFT", 9, -26)
     -- headings: click to sort by that column
     f.heads, f.sort = {}, "gold"
     for key, label in pairs({ gold = "Most gold", price = "Price", dev = "vs avg", sold = "Sold/day", stock = "Stock" }) do
@@ -122,8 +109,8 @@ function S:Create(window, top)
     p:SetPoint("BOTTOMRIGHT", -12, 34)
     p:Hide()
     self.page = p
-    self.high = createSide(p, 0, "High now", "Over 30% above their 7-day average. These often fall back.", CL.Chart.ORANGE)
-    self.low = createSide(p, SIDE_W + 12, "Low now", "At least 15% below their 7-day average. Check the chart first.", CL.Chart.QUIET)
+    self.high = createSide(p, 0, "High now", CL.Chart.ORANGE)
+    self.low = createSide(p, SIDE_W + 12, "Low now", CL.Chart.QUIET)
 end
 
 -- Sorting: the most first, but the least stock first; "vs avg" by distance.
@@ -163,6 +150,8 @@ function S:Fill(f)
 end
 
 function S:Refresh()
+    self.high.note:SetText(("Over %d%% above their 7-day average. These often fall back."):format(CL.Get("high")))
+    self.low.note:SetText(("At least %d%% below their 7-day average. Check the chart first."):format(CL.Get("low")))
     local scan = D.Scan()
     local pack = D.Pack()
     local why = not pack and "No Goldwright data."

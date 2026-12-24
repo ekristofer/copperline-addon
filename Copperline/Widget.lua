@@ -1,23 +1,24 @@
--- Copperline: the small widget on screen, showing the first five items of the watchlist.
+-- Copperline: the small widget on screen, showing the first items of the watchlist.
 -- Two styles: "charts" (a small list with charts) and "strip" (one row). Click an item to open it, Shift-drag to move.
 
 local _, CL = ...
 local D, Chart = CL.Data, CL.Chart
-local G = { COUNT = 5, CHECK = 30 } -- items shown; seconds between looks for new prices
+local G = { CHECK = 30 } -- seconds between looks for new prices
 CL.Widget = G
 
-local WHITE = "Interface\\Buttons\\WHITE8x8"
+local text = CL.Text
 local LIST_W, ROW_H, STRIP_H = 282, 24, 26
 
 ---------------------------------------------------------------------------
 -- Moving: Shift-drag anywhere on it. Each style remembers its own place.
 ---------------------------------------------------------------------------
 
+-- Places are kept in screen units, so they hold at every size.
 local function place(f, style)
-    local p = CL.db.widget.pos[style]
+    local p, scale = CL.db.widget.pos[style], f:GetScale()
     f:ClearAllPoints()
     if p then
-        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1], p[2])
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1] / scale, p[2] / scale)
     elseif style == "strip" then
         f:SetPoint("TOP", UIParent, "TOP", 0, -30)
     else
@@ -38,7 +39,7 @@ local function movable(owner, f, style)
         G.moving = nil
         f:StopMovingOrSizing()
         -- kept by its top left corner, so it grows down and to the right
-        CL.db.widget.pos[style] = { f:GetLeft(), f:GetTop() }
+        CL.db.widget.pos[style] = { f:GetLeft() * f:GetScale(), f:GetTop() * f:GetScale() }
         place(f, style)
     end)
 end
@@ -46,38 +47,6 @@ end
 ---------------------------------------------------------------------------
 -- Building
 ---------------------------------------------------------------------------
-
-local function text(parent, font, justify)
-    local fs = parent:CreateFontString(nil, "OVERLAY", font)
-    fs:SetJustifyH(justify or "LEFT")
-    if fs.SetWordWrap then fs:SetWordWrap(false) end
-    return fs
-end
-
-local function tooltip(b)
-    local w, now = b.item, D.Latest(b.item.id)
-    local series = D.Series(w.id, CL.Range())
-    local stats = D.Stats(series)
-    GameTooltip:SetOwner(b, "ANCHOR_BOTTOMRIGHT")
-    GameTooltip:SetText(D.Name(w.id))
-    if now then
-        GameTooltip:AddLine("Price: " .. CL.Money(now.price), 1, 1, 1)
-        if now.min then GameTooltip:AddLine("Cheapest: " .. CL.Money(now.min), 1, 1, 1) end
-    end
-    if stats and stats.change then
-        local c = Chart.ChangeColor(stats.change)
-        GameTooltip:AddLine(CL.Percent(stats.change) .. " since " .. CL.Date(series[1][1]), c[1], c[2], c[3])
-    end
-    local signal = D.Signal(w.id)
-    if signal then
-        local c = CL.SignalColor(signal)
-        GameTooltip:AddLine(CL.SignalText(signal), c[1], c[2], c[3])
-    end
-    if now then GameTooltip:AddLine("Seen " .. CL.When(now.at), 0.66, 0.59, 0.48) end
-    GameTooltip:AddLine("Click: open its chart", 0.66, 0.59, 0.48)
-    GameTooltip:AddLine("Shift-drag: move", 0.66, 0.59, 0.48)
-    GameTooltip:Show()
-end
 
 local function createItem(f, style, i)
     local b = CreateFrame("Button", nil, f)
@@ -118,17 +87,14 @@ local function createItem(f, style, i)
     end
     movable(b, f, style)
     b:SetScript("OnClick", function() if not IsShiftKeyDown() then CL.Window:Open(b.item.id) end end)
-    b:SetScript("OnEnter", function() if not G.moving then tooltip(b) end end)
+    b:SetScript("OnEnter", function() if not G.moving then CL.ItemTip(b, "ANCHOR_BOTTOMRIGHT", b.item.id, "Click: open its chart", "Shift-drag: move") end end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return b
 end
 
 local function create(style)
-    local f = CreateFrame("Frame", style == "strip" and "CopperlineStrip" or "CopperlineWidget", UIParent, "BackdropTemplate")
+    local f = CL.Panel(UIParent, 0.88, 1, "Frame", style == "strip" and "CopperlineStrip" or "CopperlineWidget")
     f:Hide()
-    f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    f:SetBackdropColor(0.065, 0.05, 0.035, 0.88)
-    f:SetBackdropBorderColor(0.62, 0.47, 0.24, 1)
     f:SetFrameStrata("LOW")
     f:SetClampedToScreen(true)
     f:SetMovable(true)
@@ -144,9 +110,19 @@ local function create(style)
         f.when:SetPoint("TOPRIGHT", -9, -6)
     end
     f.items = {}
-    for i = 1, G.COUNT do f.items[i] = createItem(f, style, i) end
-    place(f, style)
+    G:Style(f, style)
     return f
+end
+
+-- Size, background and place, from the settings.
+function G:Style(f, style)
+    f:SetScale(CL.Get("widget") / 100)
+    f:SetBackdropColor(0.06, 0.045, 0.03, CL.Get("back") / 100)
+    place(f, style)
+end
+
+function G:Restyle()
+    for style, f in pairs(self.frames or {}) do self:Style(f, style) end
 end
 
 ---------------------------------------------------------------------------
@@ -167,9 +143,10 @@ function G:Refresh()
         f = create(style)
         self.frames[style] = f
     end
-    local left, n = 1, math.min(#watch, self.COUNT)
+    local left, n = 1, math.min(#watch, CL.Get("items"))
+    for i = #f.items + 1, n do f.items[i] = createItem(f, style, i) end
     for i, b in ipairs(f.items) do
-        local w = watch[i]
+        local w = i <= n and watch[i] or nil
         b:SetShown(w ~= nil)
         if w then
             local series, now = D.Series(w.id, CL.Range()), D.Latest(w.id)
@@ -206,7 +183,7 @@ end
 -- When each shown item's price was seen, as one string: changes when there is something new to show.
 function G:Stamp()
     local s = {}
-    for i = 1, math.min(#CL.db.watch, self.COUNT) do
+    for i = 1, math.min(#CL.db.watch, CL.Get("items")) do
         local now = D.Latest(CL.db.watch[i].id)
         s[i] = now and now.at or 0
     end
@@ -215,25 +192,17 @@ end
 
 function G:Check()
     if CL.db.widget.style == "off" or #CL.db.watch == 0 or self:Stamp() == self.seen then return end
-    for i = 1, math.min(#CL.db.watch, self.COUNT) do D.Record(CL.db.watch[i].id) end
+    for i = 1, math.min(#CL.db.watch, CL.Get("items")) do D.Record(CL.db.watch[i].id) end
     self:Refresh()
 end
 
 -- "off", "charts" or "strip"
 function G:SetStyle(style)
     CL.db.widget.style = style
-    self:Refresh()
-    if CL.Window.frame then CL.Window:Refresh() end
+    CL.Window:Refresh() -- the widget too
 end
 
 function G:Start()
     self:Refresh()
     C_Timer.NewTicker(self.CHECK, function() G:Check() end) -- a scan or search with the window closed
-    -- quality colours arrive a moment later for items the game hasn't seen this session
-    local e = CreateFrame("Frame")
-    e:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    e:SetScript("OnEvent", function(_, _, id)
-        local i = D.Watching(id)
-        if i and i <= G.COUNT and CL.db.widget.style == "charts" then G:Refresh() end
-    end)
 end

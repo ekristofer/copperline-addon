@@ -8,15 +8,32 @@ Needs Goldwright and its data pack for your region and realm type. Copperline on
 
 ## What it does
 
+### Home
+Where the window opens. A line across the whole page shows what an hour in your best zone was worth on each of the last days, from your own runs at each day's prices; click another zone to compare. Below it:
+- **What stands out:** a map of the items that are High or Low. Larger means more gold in it, brighter means further from normal.
+- **Sell now:** what is in your bags that is High, and what it brings in.
+- **Best time to post:** a 24-hour clock with the hours when the fewest are listed.
+- **Your watchlist:** the first five items.
+
 ### Watchlist
 Follow the items you care about, with price charts for 7, 30 or 90 days, or everything Copperline has saved. It keeps its own history of your items beyond Goldwright's 30 days. Drag to reorder.
 
 Each price is compared with its average over the 7 days before: **High** is more than 30% above, **Low** at least 15% below.
 
+Stop watching an item and its price history is kept, in case you add it again.
+
 ### Scanner
 Every item that sells at least 50 a day and is High or Low now, with sales per day and days of stock. Click one for its chart, or + to add it to your watchlist. A hint about where to look, not advice on what to buy.
 
 ![The Scanner](docs/scanner.png)
+
+### Tracker
+See what a farming run is worth. Press Start, and everything you pick up that sells is counted, looted coins included: how many, what it is worth after the auction house cut, and gold an hour. A small box on screen shows the most valuable finds while you run around. Leave items out with a click, or count only the ones on your own list. The clock stops when the game marks you as away, and carries on when you are back.
+
+Runs are saved with their zone. Open one to see what you got, and switch all of them between the prices of that day and today's to see which farm pays best now.
+
+### Almanac
+What each zone gives an hour, added up from your own runs. Look up a zone to see what you find there, or an item to see where you find most of it. Herbs, mining, skinning and mobs are kept apart, and gold is shown at that day's prices or today's.
 
 ### Best time to post
 Prices and units listed by hour of the day, in your own time, with the four quietest hours marked.
@@ -24,11 +41,17 @@ Prices and units listed by hour of the day, in your own time, with the four quie
 ![Best time to post](docs/best-time-to-post.png)
 
 ### Widget
-The first five items of your watchlist on screen, as a small list with charts or a one-line strip. Click an item to open its chart; Shift-drag to move.
+The first items of your watchlist on screen (five unless you change it), as a small list with charts or a one-line strip. Click an item to open its chart; Shift-drag to move.
 
 ![The widget as a list with charts](docs/widget-charts.png)
 
 ![The widget as a strip](docs/widget-strip.png)
+
+### Settings
+The page the window opens on, the size of everything, how many items the widget shows, the levels for High and Low, what the Scanner and the Tracker count, and what is saved on your computer. Open it at the top right of the window, or right-click the minimap button.
+
+### Export and import
+Your watchlist, price history and runs as one code, in Settings. Paste it on another computer to add what is missing there, or keep it as a backup.
 
 ## Install
 Copy the `Copperline` folder to `World of Warcraft/_forever_/Interface/AddOns` and restart the game.
@@ -38,7 +61,13 @@ Copy the `Copperline` folder to `World of Warcraft/_forever_/Interface/AddOns` a
 |---|---|
 | `/cpl` or `/copperline` | open or close |
 | `/cpl <item name>` | watch an item |
+| `/cpl home` | the Home page |
 | `/cpl scan` | the Scanner |
+| `/cpl tracker` | the Tracker |
+| `/cpl almanac` | the Almanac |
+| `/cpl settings` | the settings |
+| `/cpl export` or `import` | your data as a code |
+| `/cpl start`, `pause` or `stop` | control a run |
 | `/cpl widget charts`, `strip` or `off` | the widget on screen |
 | `/cpl minimap` | hide or show the minimap button |
 

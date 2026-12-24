@@ -10,25 +10,11 @@ local WIDTH, HEIGHT = 760, 470
 local LIST_W, ROW_H, ROWS, HEAD_H = 262, 38, 8, 20
 local CHART_W, CHART_H = 392, 210
 local TOP = 62
-local GOLD = { 1, 0.82, 0 }
-local EDGE = { 0.62, 0.47, 0.24 }
+local function pages() return { home = CL.Home, scanner = CL.Scanner, tracker = CL.Tracker, almanac = CL.Almanac, settings = CL.Settings } end
+local GOLD, EDGE = CL.GOLD, CL.EDGE
+local text, setChosen = CL.Text, CL.Choose
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local RANGES = { { 7, "7 days" }, { 30, "30 days" }, { 90, "90 days" }, { 0, "All" } } -- 0 = everything
-
-local function text(parent, font, justify)
-    local fs = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlight")
-    fs:SetJustifyH(justify or "LEFT")
-    if fs.SetWordWrap then fs:SetWordWrap(false) end
-    return fs
-end
-
-local function panel(kind, parent, alpha)
-    local f = CreateFrame(kind, nil, parent, "BackdropTemplate")
-    f:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    f:SetBackdropColor(0.06, 0.045, 0.03, alpha or 0.95)
-    f:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 0.5)
-    return f
-end
 
 function CL.ItemIcon(id)
     return (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or (GetItemIcon and GetItemIcon(id))
@@ -56,7 +42,7 @@ local range = CL.Range
 local function createFrame()
     local ok, f = pcall(CreateFrame, "Frame", "CopperlineFrame", UIParent, "PortraitFrameTemplate")
     if not ok then
-        f = panel("Frame", UIParent)
+        f = CL.Panel(UIParent, 0.95)
         _G.CopperlineFrame = f
         local x = CreateFrame("Button", nil, f, "UIPanelCloseButton")
         x:SetPoint("TOPRIGHT")
@@ -93,11 +79,9 @@ local function createFrame()
     f:SetScript("OnDragStop", function()
         f:StopMovingOrSizing()
         local point, _, rel, x, y = f:GetPoint(1)
-        CL.db.pos = { point, rel, x, y }
+        CL.db.pos = { point, rel, x * f:GetScale(), y * f:GetScale() } -- as if it were at 100%
     end)
     if f.SetDontSavePosition then f:SetDontSavePosition(true) end
-    local p = CL.db.pos
-    if p then f:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else f:SetPoint("CENTER") end
     tinsert(UISpecialFrames, "CopperlineFrame") -- Escape closes it
     f:Hide()
     f:SetScript("OnShow", function() D.RecordAll(); W:Refresh() end)
@@ -131,7 +115,7 @@ local function createGrip(r)
         GameTooltip:SetOwner(g, "ANCHOR_RIGHT")
         GameTooltip:SetText("Drag to move")
         GameTooltip:AddLine("Right-click: put it first", 1, 1, 1)
-        if CL.db.widget.style ~= "off" then GameTooltip:AddLine("The first 5 are in the widget.", 1, 1, 1) end
+        if CL.db.widget.style ~= "off" then GameTooltip:AddLine(("The first %d are in the widget."):format(CL.Get("items")), 1, 1, 1) end
         GameTooltip:Show()
     end)
     g:SetScript("OnLeave", function() lit(0.6); GameTooltip:Hide() end)
@@ -173,7 +157,7 @@ local function createRow(list)
         s:SetAlpha(1)
         GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
         GameTooltip:SetText("Stop watching")
-        GameTooltip:AddLine("Its saved price history is deleted too.", 1, 1, 1)
+        GameTooltip:AddLine("Its price history is kept.", 1, 1, 1)
         GameTooltip:Show()
     end)
     r.x:SetScript("OnLeave", function(s) s:SetAlpha(0); GameTooltip:Hide() end)
@@ -199,7 +183,7 @@ local function createSearch(self, f)
     e.hint:SetText("Add an item...")
     self.search = e
 
-    local drop = panel("Frame", f, 1)
+    local drop = CL.Panel(f, 1)
     drop:SetPoint("TOPLEFT", e, "BOTTOMLEFT", 0, -2)
     drop:SetFrameStrata("DIALOG")
     drop:SetWidth(270)
@@ -245,56 +229,45 @@ local function createSearch(self, f)
     end
 end
 
--- Widget: Off, Charts or Strip, at the top right.
-local function createWidgetChoice(self, f)
+-- Widget: Off, Charts or Strip, under the watchlist.
+local function createWidgetChoice(self, list)
+    local f = CreateFrame("Frame", nil, list)
+    f:SetSize(LIST_W - 2, 26)
+    f:SetPoint("BOTTOM", 0, 2)
+    self.choice = f
     self.styles = {}
-    local x = -14
-    for _, s in ipairs({ { "strip", "Strip" }, { "charts", "Charts" }, { "off", "Off" } }) do
-        local b = CreateFrame("Button", nil, f, "BackdropTemplate")
-        b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-        b:SetSize(54, 20)
-        b:SetPoint("TOPRIGHT", x, -32)
-        x = x - 57
-        b.fs = text(b, "GameFontNormalSmall", "CENTER")
-        b.fs:SetPoint("CENTER")
-        b.fs:SetText(s[2])
+    local x = -6
+    for _, s in ipairs({ { "strip", "Strip", 44 }, { "charts", "Charts", 50 }, { "off", "Off", 34 } }) do
+        local b = CL.Button(f, s[3], s[2], function() CL.Widget:SetStyle(s[1]) end)
+        b:SetPoint("RIGHT", x, 0)
+        x = x - s[3] - 3
         b.style = s[1]
-        b:SetScript("OnClick", function() CL.Widget:SetStyle(b.style) end)
         self.styles[#self.styles + 1] = b
     end
-    local label = text(f, "GameFontDisableSmall", "RIGHT")
-    label:SetPoint("TOPRIGHT", x - 4, -36)
-    label:SetText("Widget")
+    local label = text(f, "GameFontDisableSmall")
+    label:SetPoint("LEFT", 9, 0)
+    label:SetText("Widget on screen")
 end
 
--- Watchlist or Scanner, beside the search box.
+-- The pages, beside the search box, and the settings at the far right.
 local function createPages(self, f)
     self.pages = {}
-    local x = 290
-    for _, p in ipairs({ { "list", "Watchlist", 78 }, { "scanner", "Scanner", 70 } }) do
-        local b = CreateFrame("Button", nil, f, "BackdropTemplate")
-        b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-        b:SetSize(p[3], 20)
+    local x = 284
+    for _, p in ipairs({ { "home", "Home", 52 }, { "list", "Watchlist", 72 }, { "scanner", "Scanner", 62 }, { "tracker", "Tracker", 60 }, { "almanac", "Almanac", 64 } }) do
+        local b = CL.Button(f, p[3], p[2], function() W:SetPage(p[1]) end)
         b:SetPoint("TOPLEFT", x, -32)
         x = x + p[3] + 3
-        b.fs = text(b, "GameFontNormalSmall", "CENTER")
-        b.fs:SetPoint("CENTER")
-        b.fs:SetText(p[2])
         b.page = p[1]
-        b:SetScript("OnClick", function() W:SetPage(b.page) end)
         self.pages[#self.pages + 1] = b
     end
-end
-
--- Marks which of a set of buttons is chosen.
-local function setChosen(b, on)
-    b:SetBackdropColor(EDGE[1], EDGE[2], EDGE[3], on and 0.35 or 0)
-    b:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], on and 1 or 0.4)
-    if on then b.fs:SetTextColor(1, 0.82, 0) else b.fs:SetTextColor(0.66, 0.59, 0.48) end
+    local b = CL.Button(f, 62, "Settings", function() W:SetPage("settings") end)
+    b:SetPoint("TOPRIGHT", -12, -32)
+    b.page = "settings"
+    self.pages[#self.pages + 1] = b
 end
 
 local function createDetail(self, f)
-    local d = panel("Frame", f, 0.6)
+    local d = CL.Panel(f)
     d:SetPoint("TOPLEFT", LIST_W + 20, -TOP)
     d:SetPoint("BOTTOMRIGHT", -12, 34)
     self.detail = d
@@ -318,16 +291,10 @@ local function createDetail(self, f)
     d.views = {}
     local x = -10
     for _, v in ipairs({ { "hours", "Best time to post", 104 }, { "history", "Price history", 80 } }) do
-        local b = CreateFrame("Button", nil, d, "BackdropTemplate")
-        b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-        b:SetSize(v[3], 20)
+        local b = CL.Button(d, v[3], v[2], function() CL.db.view = v[1]; W:Refresh() end)
         b:SetPoint("TOPRIGHT", x, -9)
         x = x - v[3] - 4
-        b.fs = text(b, "GameFontNormalSmall", "CENTER")
-        b.fs:SetPoint("CENTER")
-        b.fs:SetText(v[2])
         b.view = v[1]
-        b:SetScript("OnClick", function() CL.db.view = b.view; W:Refresh() end)
         d.views[#d.views + 1] = b
     end
     d.note = text(d, "GameFontDisableSmall", "RIGHT")
@@ -381,11 +348,10 @@ function W:Create()
     local f = createFrame()
     self.frame = f
     createSearch(self, f)
-    createWidgetChoice(self, f)
     createPages(self, f)
-    self.page = self.page or "list"
+    self.page = self.page or CL.Get("open") == "last" and CL.db.page or "home"
 
-    local list = panel("Frame", f, 0.6)
+    local list = CL.Panel(f)
     list:SetPoint("TOPLEFT", 12, -TOP)
     list:SetPoint("BOTTOMLEFT", 12, 34)
     list:SetWidth(LIST_W)
@@ -412,29 +378,32 @@ function W:Create()
 
     createDetail(self, f)
     -- shown while looking at an item from the Scanner that isn't in the list
-    local add = CreateFrame("Button", nil, list, "BackdropTemplate")
-    add:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    add:SetBackdropColor(EDGE[1], EDGE[2], EDGE[3], 0.35)
-    add:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
-    add:SetSize(LIST_W - 14, 22)
+    local add = CL.Button(list, LIST_W - 14, "", function() W:Add(W.peek) end, true)
+    add:SetHeight(22)
     add:SetPoint("BOTTOM", 0, 5)
-    add.fs = text(add, "GameFontNormalSmall", "CENTER")
-    add.fs:SetPoint("CENTER")
     add.fs:SetWidth(LIST_W - 24)
-    add:SetScript("OnClick", function() W:Add(W.peek) end)
     self.addPeek = add
-    CL.Scanner:Create(f, TOP)
+    createWidgetChoice(self, list)
+    for _, page in pairs(pages()) do page:Create(f, TOP) end -- Home is wider than the others
     self.foot = text(f, "GameFontDisableSmall")
     self.foot:SetPoint("BOTTOMLEFT", 16, 13)
     self.foot:SetWidth(WIDTH - 32)
+    self:Restyle()
+end
 
-    -- item names and colours arrive a moment later for items the game hasn't seen this session
-    f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    f:SetScript("OnEvent", function()
-        if not f:IsShown() or W.waiting then return end
-        W.waiting = true
-        C_Timer.After(0.3, function() W.waiting = nil; if f:IsShown() then W:Refresh() end end)
-    end)
+-- Size and place, from the settings. owner: something in the window that must stay where it is on screen.
+function W:Restyle(owner)
+    local f = self.frame
+    if not f then return end
+    local old, new = f:GetScale(), CL.Get("window") / 100
+    if owner and old ~= new and f:GetLeft() then
+        local x, y = owner:GetCenter()
+        CL.db.pos = { "TOPLEFT", "BOTTOMLEFT", f:GetLeft() * old + (x - f:GetLeft()) * (old - new), f:GetTop() * old + (y - f:GetTop()) * (old - new) }
+    end
+    f:SetScale(new)
+    f:ClearAllPoints()
+    local p = CL.db.pos
+    if p then f:SetPoint(p[1], UIParent, p[2], p[3] / new, p[4] / new) else f:SetPoint("CENTER") end
 end
 
 ---------------------------------------------------------------------------
@@ -442,9 +411,7 @@ end
 ---------------------------------------------------------------------------
 
 function CL.SetItemName(fs, w)
-    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local name, _, quality
-    if get then name, _, quality = get(w.id) end
+    local name, quality = CL.ItemInfo(w.id)
     fs:SetText(name or w.name)
     local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     if c then fs:SetTextColor(c.r, c.g, c.b) else fs:SetTextColor(1, 1, 1) end
@@ -481,17 +448,18 @@ local setName, setChange = CL.SetItemName, CL.SetChange
 
 function W:Refresh()
     CL.Widget:Refresh()
-    if not self.frame then return end
+    if not (self.frame and self.frame:IsShown()) then return end -- filled when it opens
+    if self.page ~= "settings" then CL.db.page = self.page end
     for _, b in ipairs(self.styles) do setChosen(b, b.style == CL.db.widget.style) end
     local watch = CL.db.watch
-    local scanner = self.page == "scanner"
     for _, b in ipairs(self.pages) do setChosen(b, b.page == self.page) end
-    self.list:SetShown(not scanner)
-    CL.Scanner.page:SetShown(scanner)
-    if scanner then
+    self.list:SetShown(self.page == "list")
+    for name, page in pairs(pages()) do page.page:SetShown(self.page == name) end
+    self.search.hint:SetText(self.page == "tracker" and "Add to my list..." or (self.page == "almanac" or self.page == "home") and "Find an item..." or "Add an item...")
+    if self.page ~= "list" then
         self.detail:Hide()
         self.empty:Hide()
-        CL.Scanner:Refresh()
+        pages()[self.page]:Refresh()
         self:RefreshFoot()
         return
     end
@@ -503,6 +471,7 @@ function W:Refresh()
         self.selected = watch[1] and watch[1].id
     end
     self.addPeek:SetShown(self.peek ~= nil)
+    self.choice:SetShown(self.peek == nil)
     self.offset = math.max(0, math.min(self.offset, #watch - ROWS))
     -- headings around the widget's items, while there is a widget
     local y, headed = 1, CL.db.widget.style ~= "off"
@@ -512,7 +481,7 @@ function W:Refresh()
         local w = watch[place]
         r:SetShown(w ~= nil)
         if w then
-            local head = headed and self.heads[place == 1 and 1 or place == CL.Widget.COUNT + 1 and 2 or 0]
+            local head = headed and self.heads[place == 1 and 1 or place == CL.Get("items") + 1 and 2 or 0]
             if head then
                 head:ClearAllPoints()
                 head:SetPoint("TOPLEFT", 1, -y)
@@ -651,8 +620,8 @@ function W:RefreshFoot()
     local scan = GoldwrightScans and GoldwrightScans.houses and GoldwrightScans.houses[h.key]
     local age = math.floor((D.Now() - pack.snapshotAt) / D.DAY)
     local s = ("%s %s   Goldwright data: %s"):format(h.pack:gsub("_", " "), h.side == "H" and "Horde" or "Alliance",
-        CL.Date(D.DayOf(pack.snapshotAt)))
-    if scan and scan.at then s = s .. "   Your last scan: " .. CL.Date(D.DayOf(scan.at)) end
+        CL.DateOf(pack.snapshotAt))
+    if scan and scan.at then s = s .. "   Your last scan: " .. CL.DateOf(scan.at) end
     if age > 2 then s = s .. ("   |cffffb040Data pack is %d days old: update it for the missing days|r"):format(age) end
     self.foot:SetText(s)
 end
@@ -672,7 +641,9 @@ function W:Search(query)
             local now = D.Latest(hit.id)
             r.icon:SetTexture(icon(hit.id))
             r.name:SetText(hit.name)
-            r.price:SetText(D.Watching(hit.id) and "watching" or now and CL.Money(now.price) or "-")
+            local have = self.page == "tracker" and CL.Tracker:Tracking(hit.id) and "tracking"
+                or self.page ~= "tracker" and self.page ~= "almanac" and D.Watching(hit.id) and "watching"
+            r.price:SetText(have or now and CL.Money(now.price) or "-")
         end
     end
     self.drop:SetHeight(#found * 24 + 2)
@@ -688,11 +659,19 @@ end
 
 function W:SetPage(page)
     self.page = page
-    if page == "scanner" then self.peek = nil end
+    if page ~= "list" then self.peek = nil end
+    if self.search:GetText() ~= "" then self:Search(self.search:GetText()) end -- it means something else there
     self:Refresh()
 end
 
--- Shows an item from the Scanner on the Watchlist page, without adding it.
+-- Opens the window, on a page if one is given.
+function W:Show(page)
+    self:Create()
+    if page then self:SetPage(page) end
+    if not self.frame:IsShown() then self.frame:Show() end
+end
+
+-- Shows an item from the Scanner or the Tracker on the Watchlist page, without adding it.
 function W:Peek(id)
     if D.Watching(id) then self:Reveal(id) else self.peek, self.page = id, "list" end
     self:Refresh()
@@ -702,7 +681,7 @@ end
 function W:Open(id)
     self:Create()
     if D.Watching(id) then self:Reveal(id) end
-    if self.frame:IsShown() then self:Refresh() else self.frame:Show() end
+    if self.frame:IsShown() then self:Refresh() else self:Show() end
 end
 
 -- Dragging a row: it takes the place under the mouse at once; near the ends a long list scrolls.
@@ -747,7 +726,37 @@ function W:StopDrag()
     self:Refresh()
 end
 
+-- On the Tracker page the search box, dragged items and links go to the Tracker.
 function W:Add(id)
+    if self.page == "home" then -- just looking
+        self.search:SetText("")
+        self.search:ClearFocus()
+        self:Search("")
+        if D.Known(id) then self:Peek(id) else CL.Print("Goldwright has no prices for " .. D.Name(id) .. ".") end
+        return
+    end
+    if self.page == "almanac" then
+        CL.Almanac:Find(id)
+        self.search:SetText("")
+        self.search:ClearFocus()
+        self:Search("")
+        self:Refresh()
+        return
+    end
+    if self.page == "tracker" then
+        if D.Latest(id) then
+            CL.Tracker:Add(id)
+            CL.db.tracker.ignore[id] = nil
+            if CL.db.tracker.mode == "all" then
+                CL.Print(D.Name(id) .. " is on your list. Everything is counted now; choose Only my list to count just that.")
+            end
+        else CL.Print("Goldwright has no prices for " .. D.Name(id) .. ".") end
+        self.search:SetText("")
+        self.search:ClearFocus()
+        self:Search("")
+        self:Refresh()
+        return
+    end
     local ok, why = D.Watch(id)
     if ok or why == "already" then
         self:Reveal(id)
@@ -782,5 +791,11 @@ end
 
 function W:Toggle()
     self:Create()
-    self.frame:SetShown(not self.frame:IsShown())
+    if self.frame:IsShown() then self.frame:Hide() return end
+    if CL.Get("open") == "home" then
+        self.page, self.peek = "home", nil
+    elseif self.page == "settings" then
+        self.page = CL.db.page or "home"
+    end
+    self:Show()
 end

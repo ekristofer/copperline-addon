@@ -6,7 +6,7 @@ local Chart = {}
 Chart.__index = Chart
 CL.Chart = Chart
 
-local GREEN, RED, GREY = { 0.35, 0.80, 0.42 }, { 0.90, 0.36, 0.30 }, { 0.66, 0.59, 0.48 }
+local GREEN, RED, GREY = CL.GREEN, { 0.90, 0.36, 0.30 }, CL.DIM
 Chart.GREEN, Chart.RED, Chart.GREY = GREEN, RED, GREY
 
 function Chart.ChangeColor(change)
@@ -14,9 +14,10 @@ function Chart.ChangeColor(change)
     return change > 0 and GREEN or RED
 end
 
--- opts: axes = true for labels, grid lines and hover.
+-- opts: axes = labels, grid lines and hover; hover = only hover, with unit after the price; fill = how solid the area under
+-- the line is; fade = { r, g, b }: that area fades into this background; thick, dot = sizes; right = room after the last day.
 function Chart.New(parent, w, h, opts)
-    local c = setmetatable({ w = w, h = h, axes = opts and opts.axes, lines = {}, dots = {}, points = {} }, Chart)
+    local c = setmetatable({ w = w, h = h, axes = opts and opts.axes, lines = {}, dots = {}, areas = {}, points = {}, opts = opts or {} }, Chart)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(w, h)
     c.frame = f
@@ -37,9 +38,35 @@ function Chart.New(parent, w, h, opts)
         c.xlab[3]:SetPoint("TOPRIGHT", f, "BOTTOMRIGHT", 0, -6)
         c.msg = f:CreateFontString(nil, "OVERLAY", "GameFontDisable")
         c.msg:SetPoint("CENTER")
-        c:EnableHover()
+    end
+    if c.axes or c.opts.hover then c:EnableHover() end
+    if c.opts.fade then
+        local fade, b = f:CreateTexture(nil, "BORDER"), c.opts.fade
+        fade:SetPoint("BOTTOMLEFT")
+        fade:SetSize(w, h * 0.55)
+        fade:SetColorTexture(1, 1, 1, 1)
+        local ok = CreateColor and pcall(fade.SetGradient, fade, "VERTICAL", CreateColor(b[1], b[2], b[3], 0.95), CreateColor(b[1], b[2], b[3], 0))
+        if not ok then fade:Hide() end
     end
     return c
+end
+
+-- The area under one piece of the line, between two points: a box with its top corners moved down to the line.
+function Chart:Area(i, x1, y1, x2, y2, col, alpha)
+    local a, top = self.areas[i], math.max(y1, y2, 1)
+    if not a then
+        a = self.frame:CreateTexture(nil, "BACKGROUND")
+        if a.SetSnapToPixelGrid then a:SetSnapToPixelGrid(false); a:SetTexelSnappingBias(0) end -- no seams between the pieces
+        self.areas[i] = a
+    end
+    if not a.SetVertexOffset then return a:Hide() end
+    a:SetColorTexture(col[1], col[2], col[3], alpha)
+    a:ClearAllPoints()
+    a:SetPoint("BOTTOMLEFT", self.frame, "BOTTOMLEFT", x1, 0)
+    a:SetSize(x2 - x1, top)
+    a:SetVertexOffset(1, 0, y1 - top) -- upper left
+    a:SetVertexOffset(3, 0, y2 - top) -- upper right
+    a:Show()
 end
 
 function Chart:Line(i)
@@ -63,8 +90,11 @@ function Chart:Dot(i)
 end
 
 -- series: { { day, price }, ... } oldest first. The whole width is the first day to the last.
-function Chart:Draw(series)
+-- o: low, high = the prices at the bottom and the top, from = the day at the left, color; else from the series.
+function Chart:Draw(series, o)
+    o = o or {}
     self:Leave()
+    for _, a in ipairs(self.areas) do a:Hide() end
     for _, l in ipairs(self.lines) do l:Hide() end
     for _, d in ipairs(self.dots) do d:Hide() end
     self.points = {}
@@ -79,23 +109,28 @@ function Chart:Draw(series)
     local low, high = math.huge, 0
     for _, p in ipairs(series) do low, high = math.min(low, p[2]), math.max(high, p[2]) end
     local pad = math.max((high - low) * 0.08, high * 0.01, 1)
-    low, high = math.max(0, low - pad), high + pad
-    local d0, d1 = series[1][1], series[n][1]
+    low, high = o.low or math.max(0, low - pad), o.high or high + pad
+    local d0, d1, width = o.from or series[1][1], series[n][1], self.w - (self.opts.right or 0)
 
     for i, p in ipairs(series) do
-        local x = d1 > d0 and (p[1] - d0) / (d1 - d0) * self.w or self.w / 2
+        local x = d1 > d0 and (p[1] - d0) / (d1 - d0) * width or self.opts.right and width or width / 2
         self.points[i] = { x = x, y = (p[2] - low) / (high - low) * self.h, day = p[1], price = p[2] }
     end
 
-    local col = Chart.ChangeColor(n > 1 and series[n][2] / series[1][2] - 1 or nil)
+    local col = o.color or Chart.ChangeColor(n > 1 and series[n][2] / series[1][2] - 1 or nil)
     for i = 2, n do
         local a, b = self.points[i - 1], self.points[i]
         local l = self:Line(i - 1)
         local gap = b.day - a.day > 1 -- days without data in between: a faint, thinner line
-        l:SetThickness((gap and 1) or (self.axes and 2) or 1.25)
+        l:SetThickness((gap and 1) or self.opts.thick or (self.axes and 2) or 1.25)
+        if self.opts.fill then self:Area(i - 1, a.x, a.y, b.x, b.y, col, self.opts.fill * (gap and 0.5 or 1)) end
         l:SetColorTexture(col[1], col[2], col[3], gap and 0.4 or 1)
         l:SetStartPoint("BOTTOMLEFT", self.frame, a.x, a.y)
         l:SetEndPoint("BOTTOMLEFT", self.frame, b.x, b.y)
+    end
+    if self.opts.fill and self.opts.right then
+        local last = self.points[n]
+        self:Area(n, last.x, last.y, self.w, last.y, col, self.opts.fill * 0.5)
     end
     -- dots only where a point would otherwise not show: the newest, and lonely ones
     local k = 0
@@ -104,7 +139,7 @@ function Chart:Draw(series)
         local alone = not (before and p.day - before.day == 1) and not (after and after.day - p.day == 1)
         if (self.axes and alone) or i == n then
             k = k + 1
-            local d, size = self:Dot(k), self.axes and 5 or 3
+            local d, size = self:Dot(k), self.opts.dot or self.axes and 5 or 3
             d:SetSize(size, size)
             d:SetColorTexture(col[1], col[2], col[3], 1)
             d:ClearAllPoints()
@@ -280,7 +315,7 @@ function Chart:HoverAt(x)
         return
     end
     GameTooltip:SetText(CL.Date(p.day))
-    GameTooltip:AddLine(CL.Money(p.price), 1, 1, 1)
+    GameTooltip:AddLine(CL.Money(p.price) .. (self.opts.unit or ""), 1, 1, 1)
     if prev then
         local change = p.price / prev.price - 1
         local col = Chart.ChangeColor(change)
