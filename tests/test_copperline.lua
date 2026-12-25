@@ -302,8 +302,8 @@ function T.track_lucky_drop()
 end
 function T.track_last_time_here()
     CL.db.tracker.runs = { { at = 1, secs = 100, made = 9e9, zone = "Felwood", items = {} }, { at = 1, secs = 1800, made = 380000, zone = "Felwood", items = {} } }
-    Mock.bag = {}; Mock.Flush(); K:Toggle(); assert(K.box.rate:GetText():find("last time")); assert(K.box.rate:GetText():find("76"))
-    Mock.now = Mock.now + 90; bag({ DREAM, 1 }); assert(not K.box.rate:GetText():find("last time"))
+    Mock.bag = {}; Mock.Flush(); K:Refresh(); assert(K.box.rate:GetText():find("last time"), "before you start"); K:Toggle(); assert(K.box.more:GetText():find("^last time here ")); assert(K.box.more:GetText():find("76")); assert(K.box.rate:GetText():find("in 60 s"))
+    Mock.now = Mock.now + 90; bag({ DREAM, 1 }); assert(not K.box.rate:GetText():find("last time")); assert(not K.box.more:GetText():find("last time"))
 end
 function T.track_pause()
     begin(); K:Toggle(); bag({ DREAM, 2 }); Mock.now = Mock.now + 100; K:Toggle(); eq(K:Run().state, "paused"); eq(Mock.second, nil)
@@ -348,6 +348,12 @@ function T.track_commands()
     begin(); local say = SlashCmdList.COPPERLINE
     say("pause"); eq(K:Run(), nil); say("start"); eq(K:Run().state, "running"); say("start"); eq(K:Run().state, "running")
     say("pause"); say("pause"); eq(K:Run().state, "paused"); say("stop"); eq(K:Run(), nil)
+end
+function T.countdown_to_gold_an_hour()
+    fresh(); W:Show("tracker"); eq(K.right.rate:GetText(), "-"); Mock.bag = {}; Mock.Flush(); K:Toggle(); local function box() return (K.box.rate:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+    eq(K.right.rate:GetText(), "in 60 s"); eq(box(), "/h in 60 s"); assert(K.right.note:GetText():find("after the first minute")); Mock.now = Mock.now + 18; K:Tick(); eq(K.right.rate:GetText(), "in 42 s"); eq(box(), "/h in 42 s")
+    K:Toggle(); Mock.now = Mock.now + 500; K:Tick(); eq(K.right.rate:GetText(), "in 42 s", "stands still while paused"); K:Toggle(); Mock.now = Mock.now + 41; K:Tick(); eq(box(), "/h in 1 s"); Mock.now = Mock.now + 1; K:Tick(); eq(box(), "nothing yet"); eq(K.right.rate:GetText(), "nothing yet"); assert(K.right.note:GetText():find("found something"))
+    bag({ DREAM, 2 }); local rate = CL.Money(K:PerHour(made(K:Run()), 60)); eq(box(), rate:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. " /h"); eq(K.right.rate:GetText(), rate); assert(K.right.note:GetText():find("latest prices")); K:Stop(); eq(K.right.rate:GetText(), "-")
 end
 function T.clock() eq(CL.Clock(59), "0:59"); eq(CL.Clock(3723.9), "1:02:03") end
 ---------------------------------------------------------------------------
@@ -676,4 +682,196 @@ function T.away_leaves_your_own_choices_alone()
     CL.Set("away", true); away(true); K:Stop(); away(false); eq(K:Run(), nil)
 end
 function T.away_when_logged_out() begin(); K:Toggle(); walk(100); away(true); Mock.Fire("PLAYER_LOGOUT"); Mock.now = Mock.now + 60; Mock.afk = false; K:Start(); eq(K:Run().state, "paused"); eq(K:Run().away, nil); away(false); eq(K:Run().state, "paused") end
+---------------------------------------------------------------------------
+-- New prices from Goldwright show at once
+---------------------------------------------------------------------------
+local function search(id, price, min, units) -- as Goldwright saves a search, then the game's event
+    GoldwrightScans = GoldwrightScans or {}; GoldwrightScans.searches = GoldwrightScans.searches or {}; local all = GoldwrightScans.searches; all["EU_PvP:A"] = all["EU_PvP:A"] or {}
+    all["EU_PvP:A"][id] = CL36(Mock.now) .. "," .. CL36(price) .. "," .. CL36(min) .. "," .. CL36(units)
+    Mock.Fire("COMMODITY_SEARCH_RESULTS_UPDATED", id); Mock.Flush()
+end
+function T.live_search_shows_everywhere()
+    fresh(); D.Watch(DREAM); Mock.Flush(); W:Show("list"); local n = #D.Series(DREAM); Mock.now = Mock.now + 3600; search(DREAM, 9000, 8800, 500)
+    local row, money = W.rows[1], CL.Money(9000); eq(row.price:GetText(), money, "the open window"); eq(CL.Widget.frames.charts.items[1].price:GetText(), money); eq(W.detail.price:GetText(), money); eq(W.detail.stats[4]:GetText(), CL.Money(8800), "cheapest now")
+    local s = D.Series(DREAM); eq(#s, n, "the same day"); eq(s[n][2], 9000, "the end of the chart too, though the pack has a price for today"); eq(row.change:GetText(), CL.Percent(9000 / s[1][2] - 1)); eq(D.Signal(DREAM).level, "high")
+    Mock.now = Mock.now + 60; search(DREAM, 1000, 1000, 500); eq(row.price:GetText(), CL.Money(1000)); eq(D.Series(DREAM)[n][2], 1000)
+    local pack = GoldwrightData.EU_PvP; pack.snapshotAt = Mock.now + 100; D.Record(DREAM); assert(D.Series(DREAM)[n][2] ~= 1000, "a newer pack has the whole day")
+end
+function T.live_search_sorts_the_item_again()
+    fresh(); Mock.Flush(); home(); local scan = D.Scan(); local checked, highs = scan.checked, #scan.high; local id = scan.high[1].id; local avg = scan.high[1].avg
+    search(id, math.floor(avg), 5, 5); eq(D.Scan(), scan, "not everything again"); eq(#scan.high, highs - 1); eq(scan.checked, checked); assert(O.movers[1].hit.id ~= id or O.movers[1].hit.price == math.floor(avg))
+    search(id, math.floor(avg * 0.5), 5, 5); eq(scan.checked, checked); local found; for _, hit in ipairs(scan.low) do if hit.id == id then found = hit end end; assert(found); for i = 2, #scan.low do assert(scan.low[i].gold <= scan.low[i - 1].gold) end
+end
+function T.live_full_scan_and_quiet_times()
+    fresh(); D.Watch(DREAM); Mock.Flush(); W:Show("list"); local n, old = 0, W.Refresh; W.Refresh = function(...) n = n + 1; return old(...) end
+    Mock.tick(); Mock.tick(); eq(n, 0, "nothing new, nothing done"); Mock.Fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = 99999 }); Mock.Flush(); eq(n, 0, "an item nobody knows")
+    GoldwrightScans = { lastDataAt = Mock.now, houses = { ["EU_PvP:A"] = { at = Mock.now, items = { [DREAM] = CL36(7000) .. "," .. CL36(6900) .. ",9" } } } }; Mock.tick(); eq(n, 1); eq(W.rows[1].price:GetText(), CL.Money(7000)); Mock.tick(); eq(n, 1)
+end
+function T.live_run_uses_the_new_price()
+    fresh(); Mock.bag = {}; Mock.Flush(); K:Toggle(); bag({ DREAM, 10 }); Mock.now = Mock.now + 5; search(DREAM, 9000, 9000, 5); eq(K.box.made:GetText(), CL.Money(85500))
+end
+---------------------------------------------------------------------------
+-- Sales
+---------------------------------------------------------------------------
+local V = CL.Sales
+local function log(...) -- { days ago, kind, item, qty, money, house key }
+    local out = {}; for i, e in ipairs({ ... }) do
+        local t, cut = Mock.now - e[1] * 86400, e[2]:lower() == "s" and math.floor(e[5] * 0.05) or 0; out[i] = table.concat({ e[2], t, e[4], e[5], cut, "A", "Lucy", e[3], e[6] or "EU_PvP:A" }, "^") end
+    GoldwrightDB = { ledger = { packed = out } }; V.events = nil
+end
+local CRYSTAL, BAR = "Arcane Crystal", "Arcanite Bar"
+function T.sales_adds_up()
+    log({ 40, "s", "Dreamfoil", 5, 90000 }, { 3, "s", "Dreamfoil", 10, 40000 }, { 2, "s", "Dreamfoil", 10, 60000 }, { 2, "b", "Black Lotus", 2, 100000 }, { 1, "e", "Dreamfoil (3)", 3, 0 }, { 1, "S", BAR, 1, 200000 }, { 1, "s", "Dreamfoil", 1, 9e6, "EU_PvP:H" })
+    local s = V:Sum(30); near(s.earned, 285000); eq(s.spent, 100000); eq(s.sales, 3); eq(#s.items, 3); local d = s.items[1]; eq(d.item, "Dreamfoil"); eq(d.id, DREAM); eq(d.sold, 20); eq(d.unsold, 3, "the stack size isn't part of the name"); near(d.earned, 95000)
+    near(V:Sum(90).earned, 285000 + 85500); eq(V:Sum(1).sales, 1); local n = 0; for _, day in pairs(s.byDay) do n = n + day.earned - day.spent end; near(n, 185000)
+end
+function T.sales_reads_goldwrights_open_record()
+    log({ 3, "s", "Dreamfoil", 10, 40000 }); near(V:Sum(30).earned, 38000); local l = GoldwrightDB.ledger; l.events, l.packed = { { t = Mock.now - 9, kind = "sold", item = "Dreamfoil", qty = 1, money = 1000, cut = 50, hk = "EU_PvP:A" }, { t = Mock.now, kind = "bought", item = "x", qty = 1, money = 5 } }, nil
+    near(V:Sum(30).earned, 950); eq(V:Sum(30).spent, 5); table.insert(l.events, { t = Mock.now, kind = "sold", item = "Dreamfoil", qty = 1, money = 1000, cut = 50 }); near(V:Sum(30).earned, 1900, "a new one")
+    GoldwrightDB = { ledger = { packed = { "nonsense", "s^1^2", 5, "z^1^1^1^1^A^^x^" } } }; eq(#V:Events(), 0); GoldwrightDB = nil; eq(#V:Events(), 0); eq(V:Count(), 0)
+end
+function T.sales_against_the_market()
+    fresh(); local p = {}; for _, x in ipairs(D.Series(DREAM)) do p[x[1]] = x[2] end; local t = D.DayOf(Mock.now - 5 * 86400); local fair = (p[t] + p[t - 1]) / 2
+    log({ 5, "s", "Dreamfoil", 10, math.floor(fair * 10 * 0.8) }, { 5, "s", "Something Unknown", 1, 500 }); local s = V:Sum(30); assert(math.abs(s.against + 0.2) < 0.001, s.against); eq(s.items[2].against, nil)
+end
+function T.sales_holdings()
+    log({ 9, "b", "Dreamfoil", 10, 10000 }, { 8, "b", "Dreamfoil", 10, 20000 }, { 7, "s", "Dreamfoil", 15, 60000 }, { 6, "b", CRYSTAL, 1, 70000 }, { 30, "s", CRYSTAL, 4, 9000 })
+    local held, flips = V:Holdings(); eq(#held, 2); eq(held[1].item, CRYSTAL); eq(held[1].n, 1, "a sale before you bought it was something you found"); local d = held[2]; eq(d.n, 5); eq(d.paid, 10000); near(d.even, 2000 / 0.95); near(d.profit, D.Latest(DREAM).price * 0.95 * 5 - 10000)
+    eq(#flips, 1); eq(flips[1].n, 15); near(flips[1].profit, 57000 - 10000 - 10000, "the first ones first"); near(V:Sum(30).items[1].profit + V:Sum(30).items[2].profit, 37000)
+    V:Close("Dreamfoil"); eq(#V:Holdings(), 1); Mock.now = Mock.now + 86400; log({ 0, "b", "Dreamfoil", 1, 500 }, { 9, "b", "Dreamfoil", 9, 9 }); eq(#V:Holdings(), 1); eq(V:Holdings()[1].n, 1, "back when you buy more")
+end
+function T.sales_materials_of_transmutes()
+    log({ 9, "b", CRYSTAL, 2, 200000 }, { 9, "b", "Thorium Bar", 5, 5000 }, { 8, "b", "Felcloth", 5, 50000 }, { 5, "s", BAR, 1, 240000 }, { 4, "s", "Mooncloth", 1, 400000 }, { 3, "s", "Dreamfoil", 1, 100 })
+    local held, flips = V:Holdings(); local n = {}; for _, w in ipairs(held) do n[w.item] = w.n end; eq(n[CRYSTAL], 1); eq(n["Thorium Bar"], 4); eq(n.Felcloth, 3); eq(#flips, 2); near(flips[1].profit, 228000 - 101000); near(flips[2].profit, 380000 - 20000)
+    log({ 5, "s", BAR, 2, 480000 }); eq(#select(2, V:Holdings()), 0, "nothing bought: all of it is earned")
+    log({ 9, "b", BAR, 1, 100000 }, { 9, "b", CRYSTAL, 1, 70000 }, { 5, "s", BAR, 1, 240000 }); eq(#V:Holdings(), 1, "it was the bar you bought"); eq(V:Holdings()[1].item, CRYSTAL)
+end
+function T.sales_page()
+    GoldwrightDB = nil; SlashCmdList.COPPERLINE("sales"); eq(W.page, "sales"); assert(V.page:IsShown() and not W.list:IsShown()); assert(V.left.msg:GetText():find("open your mailbox")); assert(V.right.msg:IsShown())
+    log({ 3, "s", "Dreamfoil", 10, 40000 }, { 2, "s", BAR, 1, 250000 }, { 2, "b", "Black Lotus", 2, 100000 }, { 2, "b", "Black Diamond of the Boar", 1, 90000 }, { 1, "e", "Dreamfoil", 3, 0 }); W:Refresh()
+    local l, r = V.left, V.right; eq(l.rows[1].entry.item, BAR); eq(V.top.earned:GetText(), CL.Money(38000 + 237500)); eq(V.top.made:GetText(), CL.Money(275500 - 190000)); assert(not l.rows[3]:IsShown()); eq(r.rows[1].entry.item, "Black Lotus"); eq(r.rows[2].now:GetText(), "-")
+    for _, row in ipairs({ l.rows[1], l.rows[2], r.rows[1], r.rows[2] }) do row:Run("OnEnter") end; l.heads.sold:Run("OnClick"); eq(l.rows[1].entry.item, "Dreamfoil"); l.heads.against:Run("OnEnter"); l.heads.against:Run("OnClick"); l.heads.each:Run("OnClick"); eq(l.rows[1].entry.item, BAR)
+    eq(#V.top.bars, 30); V.top.bars[30]:Run("OnEnter"); V.top.periods[1]:Run("OnClick"); eq(CL.db.sales.days, 7); assert(V.top.bars[7]:IsShown() and not V.top.bars[8]:IsShown()); V.top.periods[3]:Run("OnClick"); eq(#V.top.bars, 90)
+    r.rows[2]:Run("OnClick"); eq(W.page, "sales", "nothing to show for it"); r.rows[2].x:Run("OnClick"); assert(r.rows[2]:IsShown()); r.rows[2].x:Run("OnClick"); assert(not r.rows[2]:IsShown()); r.rows[1]:Run("OnClick"); eq(W.page, "list"); eq(W.selected, LOTUS)
+    W:SetPage("sales"); W.search:SetText("dreamfoil"); W.search:Run("OnEnterPressed"); eq(W.page, "list"); eq(#CL.db.watch, 0, "just looking")
+    log({ 2, "b", "Black Lotus", 1, 900000 }); W:SetPage("sales"); assert(V.top.made:GetText():find("^%-")); Mock.Flush(); local n = V:Count(); table.insert(GoldwrightDB.ledger.packed, GoldwrightDB.ledger.packed[1]); Mock.tick(); eq(r.rows[1].entry.n, 2, "new mail shows by itself")
+end
+---------------------------------------------------------------------------
+-- Cooldowns
+---------------------------------------------------------------------------
+local Q, P = CL.Cooldowns, CL.Plan
+local CRYS, THOR, FELC, MOON, EARTH, LIFE = 12363, 12359, 14256, 14342, 7076, 12803
+local BARS, CLOTH, ETOL = 17187, 18560, 17566
+local function said(what) local n = 0; for _, m in ipairs(Mock.prints) do if m:find(what, 1, true) then n = n + 1 end end; return n end
+local function clean() Mock.Flush(); CL.db.cooldowns, Mock.prints, Mock.spells, Mock.cool, Mock.sounds, Mock.bag = {}, {}, nil, nil, 0, {}; Q.told = {}; PlaySound = function() Mock.sounds = Mock.sounds + 1 end; Mock.Fire("BAG_UPDATE_DELAYED") end
+local function cast(spell, unit) Mock.Fire("UNIT_SPELLCAST_SUCCEEDED", unit or "player", "x", spell); Mock.Flush() end
+function T.cooldown_from_a_cast()
+    clean(); cast(BARS, "party1"); cast(12345); eq(#Q:List(), 0); cast(BARS); local c = Q:List()[1]; eq(#Q:List(), 1); eq(c.char, "Lucy"); eq(c.left, 47 * 3600); eq(c.craft.makes, ARC); assert(c.mine)
+    Mock.now = Mock.now + 46 * 3600; eq(Q:Text(Q:List()[1].left), "1 h"); Mock.tick(); eq(said("ready to make"), 0); Mock.now = Mock.now + 3600; Mock.tick(); Mock.tick(); eq(said("Arcanite Bar is ready to make"), 1, "once"); eq(said("You still need"), 1); eq(Mock.sounds, 1); assert(CL.button.dot:IsShown())
+    cast(BARS); assert(not CL.button.dot:IsShown()); eq(Q:List()[1].left, 47 * 3600); Mock.now = Mock.now + 48 * 3600; Mock.tick(); eq(said("Arcanite Bar is ready to make"), 2)
+end
+function T.cooldown_game_knows_better()
+    clean(); Mock.cool = { [BARS] = 80000 }; cast(BARS); near(Q:List()[1].left / 80000, 1); Mock.spells = { [CLOTH] = true, [BARS] = true }; Mock.cool = { [CLOTH] = 5, [BARS] = 7200 }; Q:Ask()
+    local l = Q:List(); eq(#l, 2); eq(l[1].kind, "mooncloth"); eq(l[1].left, 0, "a short one is only the pause after any spell"); assert(l[1].unseen); eq(l[2].left <= 7200 and l[2].left > 7190, true)
+    local old = C_Spell.GetSpellCooldown; C_Spell.GetSpellCooldown = function() return { startTime = GetTime() - 1000 + 2 ^ 32 / 1000, duration = 50000 } end; Q:Ask(); assert(math.abs(Q:List()[1].left - 49000) < 5, "begun before the computer started")
+    C_Spell.GetSpellCooldown = function() error("secret") end; Q:Ask(); C_Spell.GetSpellCooldown = function() return nil end; Q:Ask(); C_Spell.GetSpellCooldown = old
+end
+function T.cooldown_from_the_profession_window()
+    clean(); C_TradeSkillUI = { GetRecipeInfo = function(id) return { learned = id == ETOL } end, GetRecipeCooldown = function(id) return id == ETOL and 3600 or nil end }
+    for _ = 1, 5 do Mock.Fire("TRADE_SKILL_LIST_UPDATE") end; eq(#Q:List(), 0); Mock.Flush(); eq(#Q:List(), 1); eq(Q:List()[1].left, 3600); eq(Q:List()[1].spell, ETOL)
+    C_TradeSkillUI = { GetRecipeInfo = function() error("no") end }; Q:Ask(); C_TradeSkillUI = nil; Q:Ask(); eq(#Q:List(), 1)
+end
+function T.cooldown_one_for_all_transmutes()
+    fresh(); clean(); Q:Learn(BARS); Q:Learn(ETOL); Q:Learn(17562); eq(#Q:List(), 1); local pays, best, most = {}, nil, -1e9
+    for _, s in ipairs({ BARS, ETOL, 17562 }) do local v = Q:Profit(s) / Q.CRAFTS[s].hours; if v > most then best, most = s, v end end; eq(Q:List()[1].spell, best); cast(ETOL); eq(Q:List()[1].left, 23 * 3600)
+    near(Q:Profit(BARS), D.Latest(ARC).price * 0.95 - D.Latest(CRYS).price - D.Latest(THOR).price); near(Q:Profit(CLOTH), D.Latest(MOON).price * 0.95 - 2 * D.Latest(FELC).price); for id in pairs(Q.CRAFTS) do Q:Learn(id) end; eq(#Q:List(), 3)
+end
+function T.cooldown_other_characters()
+    fresh(); clean(); Q:Learn(BARS); Mock.player = "Ito"; Q:Learn(CLOTH); Q:Used(CLOTH, 5000); Q:Greet(); eq(said("Ready to make: Arcanite Bar on Lucy."), 1); eq(said("Mooncloth is ready in 1 h 24 min. You still need 2 Felcloth ("), 1); eq(said("Arcane Crystal"), 0, "only for who you play")
+    Mock.tick(); assert(not CL.button.dot:IsShown(), "nothing to do for this one"); Mock.bag = { { FELC, 2 } }; eq(Q:Need(CLOTH), nil); Mock.now = Mock.now + 5000; Mock.tick(); eq(said("Mooncloth is ready to make."), 1); assert(CL.button.dot:IsShown())
+    Mock.prints = {}; Mock.sounds = 0; CL.Set("remind", false); Q:Greet(); Q.told = {}; Mock.tick(); eq(#Mock.prints, 0); eq(Mock.sounds, 0); assert(not CL.button.dot:IsShown()); CL.Set("remind", true); Mock.player = nil
+end
+function T.cooldown_words() eq(Q:Text(0), "ready"); eq(Q:Text(1), "1 min"); eq(Q:Text(3600), "1 h"); eq(Q:Text(3601), "1 h 01 min"); eq(Q:Text(71.5 * 3600), "71 h 30 min"); eq(Q:Text(95 * 3600), "4 days") end
+function T.cooldown_export()
+    clean(); cast(BARS); Q:Learn(ETOL); Mock.player = "Älva"; Q:Used(CLOTH, 900); Mock.player = nil; local all, code = CL.db.cooldowns, X:Write(); assert(not code:find("[^%w]")); CL.db.cooldowns = {}; X:Merge(X:Read(code), true); eq(next(CL.db.cooldowns), nil); X:Merge(X:Read(code)); same(all, CL.db.cooldowns)
+    CL.db.cooldowns.Lucy.transmute.ready = CL.db.cooldowns.Lucy.transmute.ready + 50; local r = CL.db.cooldowns.Lucy.transmute.ready; X:Merge(X:Read(code)); eq(CL.db.cooldowns.Lucy.transmute.ready, r, "the later one")
+end
+---------------------------------------------------------------------------
+-- Plan
+---------------------------------------------------------------------------
+local function planned(id) for _, w in ipairs((P:Bags())) do if w.id == id then return w end end end
+local function level(id, what) local old = D.Signal; D.Signal = function(i) if i == id then return { level = what, dev = what == "high" and 0.5 or -0.4, avg = 1, price = 1 } end return old(i) end; return function() D.Signal = old end end
+local function plain(s) return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+function T.plan_what_to_do()
+    fresh(); clean(); local HERB, BAD = 8846, 33333333; Mock.vendor = { [BAD] = 700, [33333334] = 1 }; bag({ DREAM, 20 }, { DREAM, 5 }, { HERB, 4 }, { BAD, 3 }, { LOTUS, 1, true }, { 33333334, 2 })
+    local back = level(HERB, nil); local list, sum = P:Bags(); local w = planned(DREAM); eq(w.action, "list"); eq(w.n, 25); eq(w.price, D.Latest(DREAM).min or D.Latest(DREAM).price); near(w.worth, w.price * 0.95 * 25); eq(planned(LOTUS), nil, "bound"); eq(list[#list].action, "vendor"); eq(list[#list].worth >= 2100, true)
+    near(sum, planned(DREAM).worth + planned(HERB).worth); back(); back = level(DREAM, "high"); eq(planned(DREAM).action, "high"); eq(P:Bags()[1].id, DREAM); back(); back = level(DREAM, "low"); eq(planned(DREAM).action, "list", "waiting does not pay"); near(select(2, P:Bags()), sum); W:Show("plan"); for _, r in ipairs(P.left.rows) do if r:IsShown() then r:Run("OnEnter") end end; back()
+end
+function T.plan_unproven_sales()
+    fresh(); clean(); local gear; for id, e in pairs(GoldwrightData.EU_PvP.items) do if type(id) == "number" and e.A and not D.Proven(id) and (D.SoldPerDay(id) or 0) > 30 and D.Latest(id) then gear = id break end end
+    assert(gear and D.Proven(DREAM) and not D.Proven(5e8)); bag({ gear, 1 }, { DREAM, 1 }); eq(planned(gear).action, "try"); near(select(2, P:Bags()), planned(DREAM).worth)
+end
+function T.plan_keeps_materials()
+    fresh(); clean(); assert(Q:Profit(BARS) > 0); bag({ CRYS, 3 }); eq(planned(CRYS).action ~= "keep", true, "nobody makes it"); Q:Learn(BARS); Mock.player = "Ito"; Q:Learn(BARS); Mock.player = nil
+    local keep, sell; for _, w in ipairs((P:Bags())) do if w.id == CRYS then if w.action == "keep" then keep = w else sell = w end end end; eq(keep.n, 2, "one for each"); eq(sell.n, 1); local buy = P:Bags()[1]; eq(buy.action, "buy"); eq(buy.id, THOR); eq(buy.n, 1); near(buy.profit, Q:Profit(BARS))
+    Q:Used(BARS); eq(P:Bags()[1].action ~= "buy", true, "two days left"); Q:Used(BARS, 3600); eq(P:Bags()[1].action, "buy"); local old = Q.Profit; Q.Profit = function() return -5, 1 end; for _, w in ipairs((P:Bags())) do assert(w.action ~= "buy" and w.action ~= "keep", "not when it loses money") end; Q.Profit = old
+end
+local function scan(items, at) GoldwrightScans = { houses = { ["EU_PvP:A"] = { at = at or Mock.now, items = items } } } end
+local function line36(...) local t = {}; for i = 1, select("#", ...) do local v = select(i, ...); t[i] = v and CL36(v) or "" end; return table.concat(t, ",") end
+local function wait_for() for _ = 1, 60 do Mock.Flush() end end
+function T.plan_bargains()
+    fresh(); clean(); P.appraised, P.finds, P.queue = nil, nil, nil; Mock.vendor = { [101] = 5000, [102] = 5000, [103] = 5000, [DREAM] = 100 }
+    scan({ [101] = line36(4000, 4000, 3), [102] = line36(9000, 9000, 9, 2000, 4), [103] = line36(5000, 5000, 1), ["104:7"] = line36(1, 1, 1), [DREAM] = line36(9000, 9000, 500, 3000, 10), [LOTUS] = line36(200000, 200000, 5, 199000, 1), [105] = line36(5, 5, 5) })
+    P:Appraise(); wait_for(); local f = P:Finds(); eq(#f, 3); eq(f[1].id, DREAM); near(f[1].gain, (9000 * 0.95 - 3000) * 10); eq(f[1].vendor, nil); eq(f[2].id, 102); eq(f[2].gain, 12000); assert(f[2].vendor); eq(f[3].id, 101); eq(f[3].gain, 1000); eq(f[3].n, nil, "only the first is sure")
+    eq(P:Finds(), f, "not worked out again"); Mock.now = Mock.now + 60; GoldwrightScans.searches = { ["EU_PvP:A"] = { [102] = CL36(Mock.now) .. "," .. line36(9000, 9000, 9) } }; P:Look(); eq(#P:Finds(), 2, "gone when you searched"); GoldwrightScans = nil; eq(#P:Finds(), 0)
+end
+function T.plan_asks_vendors_gently()
+    fresh(); clean(); P.appraised, P.finds, P.queue = nil, nil, nil; local items, asked, old = {}, 0, C_Item.GetItemInfo; for i = 1, 130 do items[600000 + i] = line36(10, 10, 1) end; scan(items); C_Item.GetItemInfo = function(...) asked = asked + 1; return old(...) end
+    P:Appraise(); eq(asked, 25, "a few at a time"); P:Appraise(); eq(asked, 25); wait_for(); eq(asked, 260, "once more for what the game didn't know"); eq(P.queue, nil); P:Appraise(); wait_for(); eq(asked, 260, "once for a scan"); C_Item.GetItemInfo = old
+end
+function T.plan_page()
+    fresh(); clean(); SlashCmdList.COPPERLINE("plan"); eq(W.page, "plan"); assert(P.page:IsShown() and P.top.msg:IsShown()); assert(P.left.msg:GetText():find("Nothing to sell")); assert(P.right.msg:GetText():find("full scan"))
+    P.appraised, P.queue = nil, nil; Mock.vendor = { [101] = 5000, [33333333] = 5 }; scan({ [101] = line36(4000, 4000, 3) }); Q:Learn(BARS); Q:Used(CLOTH); local many = { { DREAM, 5 }, { CRYS, 1 }, { 33333333, 1 }, { 8846, 2 }, { 13465, 2 }, { 13464, 2 }, { 8838, 2 }, { 3820, 2 }, { 2447, 2 }, { 765, 2 }, { 785, 2 }, { 2450, 2 } }
+    Mock.bag = many; Mock.Fire("BAG_UPDATE_DELAYED"); W:Refresh(); wait_for(); eq(P.top.cells[1].when:GetText(), "Ready"); eq(P.top.cells[2].when:GetText(), "4 days"); assert(not P.top.cells[3]:IsShown()); eq(P.left.rows[1].tag:GetText(), "Buy"); eq(P.right.rows[1].entry.id, 101); eq(plain(P.right.rows[1].gain:GetText()), "+10s")
+    assert(#P.bags > P.ROWS); P.left:Run("OnMouseWheel", -1); eq(P.left.offset, math.min(2, #P.bags - P.ROWS)); P.left:Run("OnMouseWheel", -9); eq(P.left.rows[P.ROWS].entry.action, "vendor"); for _, r in ipairs(P.left.rows) do r:Run("OnEnter"); r:Run("OnLeave") end; P.left:Run("OnMouseWheel", 9); for _, r in ipairs(P.left.rows) do r:Run("OnEnter") end
+    P.right:Run("OnMouseWheel", -1); eq(P.right.offset, 0); P.right.rows[1]:Run("OnEnter"); for i = 1, 2 do P.top.cells[i]:Run("OnEnter"); P.top.cells[i]:Run("OnLeave") end; CL.button:Run("OnEnter")
+    local x = P.top.cells[2].x; x:Run("OnClick"); eq(#Q:List(), 2); x:Run("OnClick"); eq(#Q:List(), 1); W.search:SetText("dreamfoil"); W.search:Run("OnEnterPressed"); eq(W.page, "list"); eq(#CL.db.watch, 0, "just looking"); W:SetPage("plan"); P.top.cells[1]:Run("OnClick"); eq(W.selected, ARC)
+end
+function T.plan_leave_things_out()
+    fresh(); clean(); CL.db.plan.skip = {}; Mock.vendor = { [33333333] = 500, [33333334] = 900 }; W:Show("plan"); bag({ DREAM, 5 }, { LOTUS, 1 }, { 33333333, 1 }, { 33333334, 1 }); local l = P.left; assert(not l.back:IsShown()); eq(#P.bags, 3); local sum = P.sum
+    local lotus; for _, r in ipairs(l.rows) do if r:IsShown() and r.entry.id == LOTUS then lotus = r end end; lotus:Run("OnClick", "RightButton"); eq(planned(LOTUS), nil); eq(#P.bags, 2); assert(P.sum < sum and l.back:IsShown()); assert(l.back.label:GetText():find("^1 left out"))
+    eq(l.rows[2].entry.action, "vendor"); l.rows[2]:Run("OnEnter"); l.rows[2]:Run("OnClick", "LeftButton"); eq(#P.bags, 3); eq(l.rows[2].entry.id, 33333334); eq(l.rows[2].tag:GetText(), "Vendor"); l.rows[2]:Run("OnEnter"); l.rows[3]:Run("OnClick", "RightButton"); eq(#P.bags, 2); eq(P.skipped, 2)
+    l.back:Run("OnClick"); eq(P.skipped, 0); eq(#P.bags, 4); near(P.sum, sum); P.apart = nil; Mock.Fire("AUCTION_HOUSE_SHOW"); P.box.rows[1]:Run("OnClick", "RightButton"); eq(P.skipped, 1); CL.db.plan.skip = {}; Mock.Fire("AUCTION_HOUSE_CLOSED")
+    clean(); Q:Learn(BARS); eq(P:Bags()[1].action, "buy"); CL.db.plan.skip = { [CRYS] = true, [THOR] = true }; eq(#P:Bags(), 0, "you have another way to get them"); CL.db.plan.skip = {}
+end
+local DUST, SHARD = 16204, 14344
+local function gear(list) -- { [id] = { quality, vendor price } }: gear that gives 3 dust, or a shard one time in four
+    Mock.vendor, Mock.quality = {}, {}; for id, g in pairs(list) do Mock.quality[id], Mock.vendor[id] = g[1], g[2] end
+    Goldwright = { DisenchantOutcome = function(id) return list[id] and not list[id].never and { { item = DUST, chance = 0.75, min = 2, max = 4 }, { item = SHARD, chance = 0.25, min = 1, max = 1 } } or nil end }
+    return (0.75 * 3 * D.Latest(DUST).price + 0.25 * D.Latest(SHARD).price) * 0.95
+end
+local function greens(n) -- gear that seems to sell, but without proof
+    local out = {}; for id, e in pairs(GoldwrightData.EU_PvP.items) do if type(id) == "number" and e.A and not D.Proven(id) and (D.SoldPerDay(id) or 0) > 30 and D.Latest(id) then out[#out + 1] = id end end
+    table.sort(out, function(a, b) local x, y = D.Latest(a).min or D.Latest(a).price, D.Latest(b).min or D.Latest(b).price; if x ~= y then return x < y end return a < b end); return out
+end
+function T.disenchant_green_gear_in_a_run()
+    fresh(); clean(); local all = greens(); local G1, G2, B, N = all[#all], all[#all - 1], all[#all - 2], all[#all - 3]; local worth = gear({ [G1] = { 2, 100 }, [G2] = { 2, 9e6 }, [B] = { 3, 100 }, [N] = { 2, 100, never = true } })
+    near(select(1, K:Each(G1)), worth); eq(select(2, K:Each(G1)), "disenchant"); eq(K:Each(G2), 9e6); eq(select(2, K:Each(G2)), "vendor"); near(K:Each(B), D.Latest(B).price * 0.95, "blue: as before"); eq(select(2, K:Each(N)), "ah", "can't be disenchanted"); eq(select(2, K:Each(DREAM)), "ah")
+    Mock.vendor[DREAM] = 1; Mock.quality[DREAM] = 2; eq(select(2, K:Each(DREAM)), "ah", "green, but not gear"); eq(select(2, K:Each(G1, true)), "disenchant", "old runs too"); near(K:Each(G1, "always"), D.Latest(G1).price * 0.95)
+    use("list"); K:Add(G1); eq(select(2, K:Each(G1)), "ah", "you chose it"); K:Remove(G1); use("all"); CL.db.tracker.runs = {}; K:Toggle(); bag({ G1, 2 }); near(made(K:Run()), worth * 2); K:ItemTooltip(UIParent, K:Result(K:Run())[1], K:Run()); Mock.now = Mock.now + 300; K:Stop()
+    local run = CL.db.tracker.runs[1]; eq(run.items[1].from, "disenchant"); local list = K:Saved(run, "today"); near(list[1].worth, worth * 2); local code = X:Write(); CL.db.tracker.runs = {}; X:Merge(X:Read(code)); eq(CL.db.tracker.runs[1].items[1].from, "disenchant"); W:Show("tracker"); W:Show("almanac"); W:Show("home")
+    Goldwright = nil; Mock.quality[all[1]] = 2; Mock.vendor[all[1]] = 1; eq(K:Disenchant(all[1]), nil, "without Goldwright"); eq(K:Disenchant(987654), nil, "the game doesn't know it yet"); Mock.quality = nil
+end
+function T.disenchant_in_the_plan()
+    fresh(); clean(); CL.db.plan.skip, CL.db.plan.enchanter = {}, nil; local all = greens(); local CHEAP, DEAR, UNSEEN = all[2], all[#all - 4], 44444444; local worth = gear({ [CHEAP] = { 2, 10 }, [DEAR] = { 3, 10 }, [UNSEEN] = { 3, 10 } }); assert((D.Latest(DEAR).min or D.Latest(DEAR).price) > worth * 3)
+    bag({ CHEAP, 2 }, { DEAR, 1 }, { UNSEEN, 1 }); assert(planned(CHEAP) == nil or planned(CHEAP).action == "try", "nobody can"); Mock.spells = { [13262] = true }; Mock.Fire("AUCTION_HOUSE_SHOW"); eq(CL.db.plan.enchanter, "Lucy"); eq(planned(CHEAP).action, "disenchant"); near(planned(CHEAP).worth, worth * 2); eq(planned(DEAR).action, "try"); near(planned(DEAR).parts, worth); eq(planned(UNSEEN).action, "disenchant", "not to a vendor")
+    eq(select(2, P:Bags()), 0, "not something to list"); Mock.player = "Ito"; W:Show("plan"); for _, r in ipairs(P.left.rows) do if r:IsShown() then r:Run("OnEnter") end end; for _, r in ipairs(P.box.rows) do if r:IsShown() then r:Run("OnEnter") end end; Mock.player = nil
+    Mock.vendor[CHEAP] = 9e6; Mock.Fire("BAG_UPDATE_DELAYED"); eq(planned(CHEAP), nil, "a vendor pays more"); Mock.Fire("AUCTION_HOUSE_CLOSED"); Mock.quality, Mock.spells, Goldwright, CL.db.plan.enchanter = nil, nil, nil, nil
+end
+function T.plan_box_at_the_auction_house()
+    fresh(); clean(); Mock.Flush(); Mock.bag = { { DREAM, 5 } }; Mock.Fire("BAG_UPDATE_DELAYED"); assert(not (P.box and P.box:IsShown())); Mock.Fire("AUCTION_HOUSE_SHOW"); local b = P.box; assert(b:IsShown() and b.rows[1]:IsShown() and not b.rows[2]:IsShown()); eq(b.rows[1].entry.id, DREAM); assert(b.foot.one:GetText():find("brings in"))
+    bag({ DREAM, 5 }, { LOTUS, 1 }); assert(b.rows[2]:IsShown(), "follows your bags"); b.rows[1]:Run("OnEnter"); Mock.shift = true; b.rows[1]:Run("OnDragStart"); b.rows[1]:Run("OnDragStop"); assert(CL.db.plan.pos); local link; ChatFrameUtil = { InsertLink = function(l) link = l end }; C_Item.GetItemInfo, Mock.keep = function() return "x", "[link]" end, C_Item.GetItemInfo; b.rows[1]:Run("OnClick"); C_Item.GetItemInfo, Mock.keep = Mock.keep, nil; eq(link, "[link]"); Mock.shift = false
+    b.rows[1]:Run("OnClick"); eq(W.page, "list"); b.foot:Run("OnClick"); eq(W.page, "plan"); bag(); assert(not b:IsShown(), "nothing to do"); bag({ DREAM, 1 }); assert(b:IsShown()); CL.Set("plan", false); P:Look(); assert(not b:IsShown()); CL.Set("plan", true); P:Look(); assert(b:IsShown()); Mock.Fire("AUCTION_HOUSE_CLOSED"); assert(not b:IsShown()); bag({ DREAM, 2 }); assert(not b:IsShown())
+    Mock.now = Mock.now + 3 * 3600; Mock.Fire("AUCTION_HOUSE_SHOW"); assert(b.foot.two:GetText():find("do a scan first")); Mock.Fire("AUCTION_HOUSE_CLOSED")
+end
 return T

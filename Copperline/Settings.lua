@@ -17,6 +17,8 @@ S.STANDARD = {
     items = 5,                          -- in the widget
     coins = true,                       -- looted coins count in a run
     least = 100,                        -- copper: what is worth less isn't counted
+    plan = true,                        -- the list beside the auction house
+    remind = true,                      -- a message when a craft with a cooldown is ready
     away = true,                        -- a run pauses while the game has you marked as away
     sales = 10,                         -- a day: things that sell less count at the vendor price
     high = 30, low = 15,                -- % from the 7-day average; tested 22 Dec 2026 on the EU PvP Alliance history
@@ -62,6 +64,8 @@ local LEFT = {
     { key = "box", label = "Tracker box size", kind = "step", values = SIZES, show = percent },
     { key = "back", label = "Background of both", kind = "step", values = { 0, 20, 40, 60, 75, 88, 100 }, show = percent,
         tip = "How solid the background of the widget and the Tracker box is." },
+    { key = "plan", label = "Plan at the auction house", kind = "check", tip = "A small list of what to do with your bags, while the auction house is open. Shift-drag to move it." },
+    { key = "remind", label = "Say when a craft is ready", kind = "check", tip = "A message and a sound when Arcanite, Mooncloth or refined salt can be made again, on any of your characters. At login it also says which materials you still need." },
 }
 
 local RIGHT = {
@@ -73,7 +77,7 @@ local RIGHT = {
         show = function(v) return CL.Money(v) end, tip = "Each, not all together. With Only my list, everything on it counts." },
     { key = "sales", label = "Auction price if it sells at least", kind = "step", values = { 0, 1, 5, 10, 25, 50, 100 },
         show = function(v) return v == 0 and "anything" or v .. " a day" end,
-        tip = "Things that sell less than this count at the vendor price, so one odd listing can't make a run look rich." },
+        tip = "Things that sell less than this count at the vendor price, so one odd listing can't make a run look rich. Green gear always counts at what disenchanting it gives." },
     { head = "High and Low" },
     { key = "high", label = "High: above average by more than", kind = "step", values = { 10, 15, 20, 25, 30, 35, 40, 50, 75, 100 }, show = percent,
         tip = "Against the average of the 7 days before. 30% was tested on real prices: most of what was above it fell back." },
@@ -113,6 +117,9 @@ function S:Apply(owner)
     CL.Window:Restyle(owner)
     CL.Widget:Restyle()
     CL.Tracker:Restyle()
+    CL.Plan:Restyle()
+    CL.Plan:RefreshBox()
+    CL.Cooldowns:Look()
     if CL.button then CL.button:SetShown(not CL.db.minimap.hide) end
     CL.Tracker:Refresh()
     CL.Window:Refresh()
@@ -127,7 +134,7 @@ function S:Reset()
 end
 
 function S:ResetPlaces()
-    CL.db.pos, CL.db.widget.pos, CL.db.tracker.pos = nil, {}, nil
+    CL.db.pos, CL.db.widget.pos, CL.db.tracker.pos, CL.db.plan.pos = nil, {}, nil, nil
     CL.db.minimap.angle = 160
     if CL.button then CL.button:Place() end
     self:Apply()

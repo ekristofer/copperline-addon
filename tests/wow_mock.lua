@@ -73,6 +73,7 @@ function W:CreateFontString(_, layer, font) local f = new("FontString", self, la
 function W:CreateLine(_, layer) return new("Line", self, layer) end
 function W:StartMoving() end
 function W:RegisterEvent(e) self.events = self.events or {}; self.events[e] = true end
+function W:RegisterUnitEvent(e) self:RegisterEvent(e) end
 function W:GetLeft() return (Mock.Rect(self)) end
 function W:GetTop() local _, b, _, h = Mock.Rect(self); return b + h end
 function W:GetStringWidth() return self.w > 0 and self.w or #((self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6 end
@@ -127,11 +128,13 @@ function GetRealZoneText() return Mock.zone end
 function GetMoney() return Mock.money or 0 end
 -- vendor prices: Mock.vendor[id]
 Mock.vendor = {}
+function IsPlayerSpell(id) return Mock.spells ~= nil and Mock.spells[id] or false end
+C_Spell = { GetSpellCooldown = function(id) local c = Mock.cool and Mock.cool[id]; return { startTime = c and GetTime() or 0, duration = c or 0 } end }
 function UnitIsAFK() return Mock.afk or false end
 function UnitName() return Mock.player or "Lucy" end
 function W:SetChecked(v) self.checked = v end
 function W:GetChecked() return self.checked end
-C_Item = { GetItemInfo = function(id) if Mock.vendor[id] then return "Item " .. id, nil, 1, 1, 1, "", "", 1, "", 1, Mock.vendor[id] end end, GetItemIconByID = function(id) return id end }
+C_Item = { GetItemInfo = function(id) if Mock.vendor[id] then return "Item " .. id, nil, Mock.quality and Mock.quality[id] or 1, 1, 1, "", "", 1, "", 1, Mock.vendor[id] end end, GetItemIconByID = function(id) return id end, GetItemCount = function(id) local n = 0; for _, b in ipairs(Mock.bag) do if b[1] == id then n = n + b[2] end end return n end }
 C_AddOns = { LoadAddOn = function(n) Mock.loaded = Mock.loaded or {}; Mock.loaded[n] = (Mock.loaded[n] or 0) + 1; if Mock.OnLoad then Mock.OnLoad(n) end return true end }
 ChatFrameUtil = { InsertLink = function() end }
 function hooksecurefunc(t, k, f) local o = t[k]; t[k] = function(...) o(...); f(...) end end

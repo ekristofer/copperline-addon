@@ -135,6 +135,13 @@ function D.SoldPerDay(id)
     return sold and sold / 10
 end
 
+-- Whether some of those sales are certain. The rest are guesses that also count auctions cancelled early: all of them for gear.
+function D.Proven(id)
+    local pack = D.Pack()
+    local s = pack and side(pack.items, id)
+    return s ~= nil and (unpack36(s)[9] or 0) > 0
+end
+
 -- The normal price: the average of the last 7 days (30 when there is no 7), or nil.
 function D.Normal(id)
     local pack = D.Pack()
@@ -223,7 +230,7 @@ local function store(id, create)
 end
 
 -- Adds the pack's daily prices, and today's price from a scan, to a table of days.
--- The pack's daily average replaces a scan's single moment when it covers the day.
+-- The pack's daily average replaces a scan's single moment when it covers the day, unless the scan is newer than the pack.
 local function addDays(days, id)
     local pack = D.Pack()
     local s = pack and side(pack.hist, id)
@@ -239,7 +246,7 @@ local function addDays(days, id)
         end
     end
     local now = D.Latest(id)
-    if now and not covered[D.DayOf(now.at)] then days[D.DayOf(now.at)] = now.price end
+    if now and (not covered[D.DayOf(now.at)] or now.at > pack.snapshotAt) then days[D.DayOf(now.at)] = now.price end
     return days
 end
 
@@ -335,11 +342,28 @@ function D.Signal(id)
         stock = now.units and sold and sold > 0 and now.units / sold or nil }
 end
 
+local function most(a, b) return a.gold > b.gold end
+
+-- Puts an item in the lists of a scan if it belongs there.
+local function sortIn(out, id)
+    local signal = D.Signal(id)
+    if not signal or signal.avg < D.MIN_PRICE then return end
+    -- roughly the gold a day in the gap to normal; capped, so a few absurd listings don't lead
+    signal.gold = math.min(signal.price, signal.avg) * math.min(math.abs(signal.dev), 1) * signal.sold
+    out.checked, out.seen[id] = out.checked + 1, true
+    if out[signal.level] then table.insert(out[signal.level], signal) end
+end
+
+local function confirmed(pack, id)
+    local s = type(id) == "number" and side(pack.items, id)
+    return s and (unpack36(s)[9] or 0) / 10 or 0
+end
+
 -- Every fast-selling item that is high or low: { high = {...}, low = {...}, checked }, most gold first.
 -- Kept until there is a new pack or scan, or the settings change.
 function D.Scan()
     local pack = D.Pack()
-    local out = { high = {}, low = {}, checked = 0 }
+    local out = { high = {}, low = {}, checked = 0, seen = {} } -- seen: the ids that were checked
     if not pack then return out end
     local stamp = pack.version .. ":" .. (GoldwrightScans and GoldwrightScans.lastDataAt or 0) .. ":" .. (D.PricesAt() or 0)
         .. ":" .. math.floor(D.Now() / 3600) .. ":" .. table.concat({ CL.Get("high"), CL.Get("low"), CL.Get("sold") }, ":")
@@ -347,24 +371,40 @@ function D.Scan()
     out.stamp = stamp
     local least = CL.Get("sold")
     for id in pairs(pack.hist) do
-        local s = type(id) == "number" and side(pack.items, id)
-        local v = s and unpack36(s)
         -- confirmed sales first: it leaves few items to work out
-        if v and (v[9] or 0) / 10 >= least then
-            local signal = D.Signal(id)
-            if signal and signal.avg >= D.MIN_PRICE then
-                -- roughly the gold a day in the gap to normal; capped, so a few absurd listings don't lead
-                signal.gold = math.min(signal.price, signal.avg) * math.min(math.abs(signal.dev), 1) * signal.sold
-                out.checked = out.checked + 1
-                if out[signal.level] then table.insert(out[signal.level], signal) end
-            end
-        end
+        if confirmed(pack, id) >= least then sortIn(out, id) end
     end
-    local function most(a, b) return a.gold > b.gold end
     table.sort(out.high, most)
     table.sort(out.low, most)
     D.scan = out
     return out
+end
+
+-- One item has a new price: sorts only that one again.
+function D.Update(id)
+    local out, pack = D.scan, D.Pack()
+    if not (out and pack and pack.hist[id]) then return end
+    for _, list in ipairs({ out.high, out.low }) do
+        for i = #list, 1, -1 do
+            if list[i].id == id then table.remove(list, i) end
+        end
+    end
+    if out.seen[id] then out.checked, out.seen[id] = out.checked - 1, nil end
+    if confirmed(pack, id) < CL.Get("sold") then return end
+    sortIn(out, id)
+    table.sort(out.high, most)
+    table.sort(out.low, most)
+end
+
+-- When everything we show was last seen, as one string: changes when there is something new.
+function D.Stamp()
+    local pack = D.Pack()
+    local s = { pack and pack.version or "", (D.PricesAt() or 0) .. "," .. CL.Sales:Count() }
+    for i, w in ipairs(CL.db.watch) do
+        local now = D.Latest(w.id)
+        s[i + 2] = now and now.at or 0
+    end
+    return table.concat(s, ",")
 end
 
 ---------------------------------------------------------------------------
@@ -388,6 +428,18 @@ function D.Name(id)
     if name then return name end
     local n = names()
     return (n and n[id]) or ("Item " .. id)
+end
+
+-- The id of an item by its exact name, or nil: of items that share a name, the one that sells most.
+function D.IdOf(name)
+    if not D.ids then
+        D.ids = {}
+        for id, n in pairs(names() or {}) do
+            local other = D.ids[n]
+            if not other or (D.SoldPerDay(id) or 0) > (D.SoldPerDay(other) or 0) or ((D.SoldPerDay(id) or 0) == (D.SoldPerDay(other) or 0) and id < other) then D.ids[n] = id end
+        end
+    end
+    return D.ids[name]
 end
 
 -- Up to `max` items whose name contains the text: names that start with it first, then the most sold.

@@ -34,6 +34,7 @@ end
 
 function CL.Percent(change)
     if change >= 10 then return ">999%" end
+    if math.abs(change) < 0.005 then return "0%" end
     return ("%+.0f%%"):format(change * 100)
 end
 
@@ -86,6 +87,11 @@ local function createMinimapButton()
     border:SetSize(53, 53)
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
     border:SetPoint("TOPLEFT")
+    -- a green spot while this character can make something with a cooldown
+    b.dot = CL.Fill(b, "OVERLAY", { 0.35, 0.80, 0.42 })
+    b.dot:SetSize(7, 7)
+    b.dot:SetPoint("TOPRIGHT", -3, -3)
+    b.dot:Hide()
     function b:Place()
         local a, radius = math.rad(CL.db.minimap.angle), Minimap:GetWidth() / 2 + 5
         b:ClearAllPoints()
@@ -105,6 +111,9 @@ local function createMinimapButton()
     b:SetScript("OnEnter", function()
         GameTooltip:SetOwner(b, "ANCHOR_LEFT")
         GameTooltip:SetText("Copperline")
+        for _, c in ipairs(CL.Cooldowns:List()) do
+            if c.left <= 0 then GameTooltip:AddLine("Ready: " .. CL.Data.Name(c.craft.makes) .. ", " .. c.char, 0.35, 0.80, 0.42) end
+        end
         GameTooltip:AddLine("Click: open or close", 1, 1, 1)
         GameTooltip:AddLine("Right-click: settings", 1, 1, 1)
         GameTooltip:AddLine("Drag: move", 1, 1, 1)
@@ -121,7 +130,8 @@ function Copperline_OnAddonCompartmentClick(_, button) clicked(button) end
 -- Commands
 ---------------------------------------------------------------------------
 
-local PAGES = { home = "home", watchlist = "list", scan = "scanner", scanner = "scanner", tracker = "tracker", almanac = "almanac",
+local PAGES = { home = "home", watchlist = "list", scan = "scanner", scanner = "scanner", tracker = "tracker", almanac = "almanac", sales = "sales", plan = "plan",
+    bargains = "plan", cooldowns = "plan",
     settings = "settings", options = "settings" }
 
 SLASH_COPPERLINE1, SLASH_COPPERLINE2 = "/copperline", "/cpl"
@@ -164,6 +174,61 @@ SlashCmdList.COPPERLINE = function(msg)
 end
 
 ---------------------------------------------------------------------------
+-- New prices while you play: a search or a full scan in Goldwright
+---------------------------------------------------------------------------
+
+local CHECK = 5 -- seconds between looks; a full scan and a new pack have no event of their own
+local searched, stamp = {}, nil
+
+-- Shows what is new everywhere, if there is anything.
+function CL.Look()
+    local new = false
+    for id in pairs(searched) do
+        local now = CL.Data.Latest(id)
+        if now and CL.Data.Now() - now.at < 60 then
+            new = true
+            CL.Data.Update(id)
+        end
+        searched[id] = nil
+    end
+    local seen = CL.Data.Stamp()
+    if not new and seen == stamp then return end
+    stamp, CL.Tracker.memo = seen, nil
+    CL.Data.RecordAll()
+    CL.Tracker:Refresh()
+    CL.Plan:Look()
+    CL.Window:Refresh()
+end
+
+-- The results of a search are in. Goldwright saves them at the same moment, so look a little later, and once for many.
+local waiting
+local function onSearch(_, _, item)
+    local id = type(item) == "table" and item.itemID or item
+    if type(id) ~= "number" then return end
+    searched[id] = true
+    if waiting then return end
+    waiting = true
+    C_Timer.After(0.5, function()
+        waiting = nil
+        CL.Look()
+    end)
+end
+
+local function listen()
+    stamp = CL.Data.Stamp()
+    C_Timer.NewTicker(CHECK, function()
+        CL.Look()
+        CL.Cooldowns:Look()
+    end)
+    local e = CreateFrame("Frame")
+    for _, event in ipairs({ "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED", "ITEM_SEARCH_RESULTS_UPDATED",
+        "ITEM_SEARCH_RESULTS_ADDED" }) do
+        pcall(e.RegisterEvent, e, event)
+    end
+    e:SetScript("OnEvent", onSearch)
+end
+
+---------------------------------------------------------------------------
 -- Start
 ---------------------------------------------------------------------------
 
@@ -178,6 +243,9 @@ events:SetScript("OnEvent", function(_, event, name, ok)
         local db = CopperlineDB
         db.watch, db.prices = db.watch or {}, db.prices or {}
         db.settings = db.settings or {}
+        db.sales, db.plan, db.cooldowns = db.sales or {}, db.plan or {}, db.cooldowns or {}
+        db.plan.skip = db.plan.skip or {}
+        db.sales.closed, db.sales.days = db.sales.closed or {}, db.sales.days or 30
         db.range = db.range or 30
         db.view = db.view or "history"
         db.widget = db.widget or {}
@@ -197,6 +265,9 @@ events:SetScript("OnEvent", function(_, event, name, ok)
             if #CL.db.watch > 0 then CL.Data.RecordAll() end
             CL.Widget:Start()
             CL.Tracker:Start()
+            CL.Plan:Start()
+            CL.Cooldowns:Start()
+            listen()
         end)
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         -- names, colours and vendor prices of items the game hadn't seen yet, many at once

@@ -3,7 +3,7 @@
 
 local _, CL = ...
 local D, Chart = CL.Data, CL.Chart
-local G = { CHECK = 30 } -- seconds between looks for new prices
+local G = {}
 CL.Widget = G
 
 local text = CL.Text
@@ -177,23 +177,6 @@ function G:Refresh()
         f:SetWidth(left + 1)
     end
     f:Show()
-    self.seen = self:Stamp()
-end
-
--- When each shown item's price was seen, as one string: changes when there is something new to show.
-function G:Stamp()
-    local s = {}
-    for i = 1, math.min(#CL.db.watch, CL.Get("items")) do
-        local now = D.Latest(CL.db.watch[i].id)
-        s[i] = now and now.at or 0
-    end
-    return table.concat(s, ",")
-end
-
-function G:Check()
-    if CL.db.widget.style == "off" or #CL.db.watch == 0 or self:Stamp() == self.seen then return end
-    for i = 1, math.min(#CL.db.watch, CL.Get("items")) do D.Record(CL.db.watch[i].id) end
-    self:Refresh()
 end
 
 -- "off", "charts" or "strip"
@@ -204,5 +187,4 @@ end
 
 function G:Start()
     self:Refresh()
-    C_Timer.NewTicker(self.CHECK, function() G:Check() end) -- a scan or search with the window closed
 end

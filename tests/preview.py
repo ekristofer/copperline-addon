@@ -1,5 +1,5 @@
 """Draws the window to a PNG from the real frames, as a layout check (fonts, icons and frame art are stand-ins):
-python3 tests/preview.py <Goldwright folder> <out.png> [history|hours] [CopperlineFrame|CopperlineWidget|CopperlineStrip|CopperlineTrackerBox] [fresh] [scanner|tracker|almanac|almanacitem|home|settings] [old]      Needs: pip install lupa pillow"""
+python3 tests/preview.py <Goldwright folder> <out.png> [history|hours] [CopperlineFrame|CopperlineWidget|CopperlineStrip|CopperlineTrackerBox|CopperlinePlanBox] [fresh] [scanner|tracker|almanac|almanacitem|home|settings|sales|plan] [old]      Needs: pip install lupa pillow"""
 import sys, re
 from PIL import Image, ImageDraw, ImageFont
 from run_tests import client
@@ -8,7 +8,7 @@ L = client(sys.argv[1])
 if "fresh" in sys.argv:  # as if the pack were from today
     sys.argv.remove("fresh"); L.execute("Mock.now = GoldwrightData.EU_PvP.snapshotAt + 3600; GoldwrightScans = nil; PEEK = true")
 page = "list"
-for p in ("scanner", "tracker", "almanac", "almanacitem", "home", "settings"):
+for p in ("scanner", "tracker", "almanac", "almanacitem", "home", "settings", "sales", "plan"):
     if p in sys.argv: page = p; sys.argv.remove(p)
 if page.startswith("almanac") or page in ("home", "settings"): L.execute("""
 local function run(ago, secs, zone, list, coins) local r = { at = Mock.now - ago * 86400, secs = secs, zone = zone, coins = coins, made = coins, items = {} }
@@ -23,6 +23,7 @@ run(3, 2100, "Western Plaguelands", { { 14047, 150, 475 } }, 31000)
 run(3, 900, "Azshara", { { 13463, 20, 5900 }, { 13465, 30, 480 } }, 0)
 Mock.Flush()"""); L.execute("CL.Almanac.by = 'zones'"); ITEM = page == "almanacitem"; page = page if page in ("home", "settings") else "almanac"
 else: ITEM = False
+if "early" in sys.argv: sys.argv.remove("early"); L.execute("EARLY = true")
 if "old" in sys.argv: sys.argv.remove("old"); L.execute("OLD = true")
 if page == "tracker": L.execute("""
 local K = CL.Tracker
@@ -31,6 +32,7 @@ local function saved(ago, secs, zone, list) local r = { at = Mock.now - ago, sec
 CL.db.tracker.runs = { saved(9e4, 2710, "Winterspring", { { 68000, id = 13468, n = 4 }, { 4100, id = 13463, n = 38 }, { 480, id = 13465, n = 60 } }), saved(1e5, 1802, "Felwood", { { 5900, id = 13463, n = 52 }, { 4300, id = 8846, n = 11 } }) }
 Mock.money = 0; Mock.bag = { { 13463, 18 } }; Mock.Flush(); K:Toggle()
 Mock.bag = { { 13463, 41 }, { 13465, 14 }, { 13468, 2 }, { 8839, 6 }, { 8846, 4 }, { 14047, 23 }, { 8170, 9 }, { 12803, 1 } }; Mock.Fire("BAG_UPDATE_DELAYED"); Mock.money = 12345; Mock.Fire("PLAYER_MONEY"); Mock.now = Mock.now + 1934
+if EARLY then K:Stop(); Mock.bag = {}; Mock.Flush(); Mock.Fire("BAG_UPDATE_DELAYED"); K:Toggle(); Mock.now = Mock.now + 18; K:Refresh() end
 if OLD then SlashCmdList.COPPERLINE("tracker"); K:View(CL.db.tracker.runs[1]); K:SetPrices("today") end
 CopperlineTrackerBox = K.box""")
 L.execute("""
@@ -47,6 +49,21 @@ function Walk(w, cb) if not w.shown then return end
   table.sort(kids, function(a, b) if a[2] ~= b[2] then return a[2] < b[2] end return a[3] < b[3] end)
   for _, k in ipairs(kids) do Walk(k[1], cb) end end
 """ % (sys.argv[3] if len(sys.argv) > 3 else "history", "strip" if sys.argv[-1] == "CopperlineStrip" else "charts", page))
+if page == "plan": L.execute("""local items = {}; for id, e in pairs(GoldwrightData.EU_PvP.items) do if type(id) == "number" and e.A then items[id] = e.A end end
+GoldwrightScans = { houses = { ["EU_PvP:A"] = { at = Mock.now - 600, items = items } } }
+Mock.vendor = { [15416] = 900, [4306] = 150, [33333333] = 900 } -- vendor prices are made up
+local get = C_Item.GetItemInfo; C_Item.GetItemInfo = function(id) if Mock.vendor[id] then return GoldwrightNames and GoldwrightNames.enUS[id] or "Broken Tusk", select(2, get(id)) end end
+for name, pays in pairs({ ["Native Vest"] = 7150, ["Speedsteel Rapier"] = 71200, ["Hyperion Pauldrons"] = 36900, ["Swampwalker Boots"] = 112000 }) do Mock.vendor[CL.Data.IdOf(name)] = pays end
+CL.db.cooldowns = { Lucy = { transmute = { known = { [17187] = true }, ready = Mock.now - 60 } }, Ito = { transmute = { known = { [17187] = true }, ready = Mock.now + 51000 }, mooncloth = { known = { [18560] = true }, ready = Mock.now + 200000 } } }
+Mock.bag = { { 12803, 4 }, { 2452, 38 }, { 13463, 60 }, { 12363, 1 }, { 14047, 33 }, { 13468, 2 }, { 15416, 6 }, { 8846, 21 }, { 13465, 44 }, { 33333333, 3 } }
+CL.db.plan.skip = { [6948] = true }; table.insert(Mock.bag, { 6948, 1 })
+local hat = CL.Data.IdOf("Wanderer's Hat"); Mock.vendor[hat], Mock.quality = 6000, { [hat] = 2 }; table.insert(Mock.bag, { hat, 1 }); table.remove(Mock.bag, 5); CL.db.plan.enchanter = "Ito"
+Goldwright = { DisenchantOutcome = function(id) return id == hat and { { item = 16204, chance = 0.75, min = 2, max = 5 }, { item = 16203, chance = 0.2, min = 2, max = 3 }, { item = 14344, chance = 0.05, min = 1, max = 1 } } or nil end }
+Mock.Flush(); Mock.Fire("BAG_UPDATE_DELAYED"); Mock.Fire("AUCTION_HOUSE_SHOW"); for i = 1, 1500 do Mock.Flush() end; CL.Window:Refresh()""")
+if page == "sales":  # made up, unless LEDGER= names a file with lines from your own log
+    import os, json
+    log = json.load(open(os.environ["LEDGER"])) if "LEDGER" in os.environ else ["b^1797500000^4^300000^0^A^^Arcane Crystal^EU_PvP:A", "s^1797600000^30^120000^6000^A^^Dreamfoil^EU_PvP:A", "s^1797700000^1^240000^12000^A^^Arcanite Bar^EU_PvP:A"]
+    L.globals().LOG = L.table(*log); L.execute("GoldwrightDB = GoldwrightDB or {}; GoldwrightDB.ledger = { packed = LOG }; CL.Window:Refresh()")
 if page == "settings": L.execute("CL.Data.Unwatch(14342); CL.Data.Unwatch(7068); CL.Window:Refresh()")
 if page == "home": L.execute("""Mock.bag = { { 12803, 4 }, { 2452, 38 }, { 13463, 20 } }; Mock.Fire('BAG_UPDATE_DELAYED'); CL.Window:Refresh()""")
 if ITEM: L.execute("CL.Almanac.item = 13463; CL.Almanac:Show('items')")

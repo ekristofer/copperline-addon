@@ -75,13 +75,38 @@ function T:Remove(id)
     self:Refresh()
 end
 
--- What one of an item brings in, and how: "ah" (after the cut) or "vendor". 0 when it can't be sold.
+-- What disenchanting one of an item brings in, on average and after the cut, and what it gives: { { item, chance,
+-- min, max }, ... }. Goldwright knows that; nil when the item can't be disenchanted or Goldwright doesn't say.
+local gives = {}
+function T:Disenchant(id)
+    if gives[id] == nil then
+        local quality = select(2, CL.ItemInfo(id))
+        if not quality then return nil end -- the game is still looking it up
+        local ok, answer = pcall(function() return Goldwright.DisenchantOutcome(id) end)
+        gives[id] = quality >= 2 and ok and type(answer) == "table" and answer or false
+    end
+    local sum = 0
+    for _, g in ipairs(gives[id] or {}) do
+        local now = D.Latest(g.item)
+        if now then sum = sum + g.chance * (g.min + g.max) / 2 * now.price end
+    end
+    if sum > 0 then return sum * (1 - self.CUT), gives[id] end
+end
+
+-- What one of an item brings in, and how: "ah" (after the cut), "disenchant" or "vendor". 0 when it can't be sold.
 -- The auction price only counts for things that sell regularly, or that you chose yourself: a rare green
--- listed at 50 gold isn't 50 gold made. How regularly is a setting.
--- auction: the auction price counts whatever the sales, as it did when the run was saved.
+-- listed at 50 gold isn't 50 gold made. How regularly is a setting. Green gear counts at what disenchanting it
+-- gives: nobody knows how often it really sells.
+-- auction: the auction price counts whatever the sales, as it did when the run was saved. "always": for green gear too.
 function T:Each(id, auction)
-    local now, vendor = D.Latest(id), select(3, CL.ItemInfo(id)) or 0
-    local mine = auction or CL.db.tracker.mode == "list" and self:Tracking(id)
+    local now, _, quality, vendor = D.Latest(id), CL.ItemInfo(id)
+    vendor = vendor or 0
+    local chosen = CL.db.tracker.mode == "list" and self:Tracking(id)
+    local mine = auction or chosen
+    if quality == 2 and auction ~= "always" and not chosen then
+        local value = self:Disenchant(id)
+        if value then return math.max(value, vendor), value >= vendor and "disenchant" or "vendor" end
+    end
     if now and (mine or (D.SoldPerDay(id) or 0) >= CL.Get("sales")) then
         local net = now.price * (1 - self.CUT)
         if net >= vendor then return net, "ah" end
@@ -127,9 +152,7 @@ end
 -- The run
 ---------------------------------------------------------------------------
 
-local function character()
-    return (GetUnitName and GetUnitName("player", true)) or UnitName("player") or "?"
-end
+local character = function() return CL.Character() end -- defined later
 
 function T:Run() return CL.db.tracker.current[character()] end
 
@@ -220,6 +243,21 @@ function T:PerHour(made, secs)
     return secs >= 60 and made / secs * 3600 or nil
 end
 
+-- What stands there instead of the gold an hour of a run, and why: a countdown in the first minute, or nothing found.
+local function noRate(run, made, secs)
+    if not run then return "-", "Press Start to see what an hour is worth." end
+    if secs < 60 then
+        return ("in %d s"):format(math.ceil(60 - secs)), "Gold an hour shows after the first minute."
+    end
+    if made < 1 then return "nothing yet", "Gold an hour shows when you have found something that sells." end
+end
+
+-- What the last run in a zone made an hour, as text, or nil.
+function T:Before(zone)
+    local last = self:LastIn(zone)
+    return last and CL.Money(self:PerHour(select(2, self:Saved(last)), last.secs))
+end
+
 local function here() return (GetRealZoneText and GetRealZoneText()) or "" end
 
 -- The zone where most of it was found, else where you are.
@@ -277,6 +315,8 @@ function T:Check()
     end
     self:Refresh()
     if CL.Home.page and CL.Home.page:IsVisible() then CL.Home:FillSell() end
+    CL.Plan:RefreshBox()
+    if CL.Plan.page and CL.Plan.page:IsVisible() then CL.Plan:Refresh() end
 end
 
 -- Coins: every rise in your money during a run, with the same exceptions as items.
@@ -553,10 +593,12 @@ function T:ItemTooltip(owner, w, run, old)
     if rate then GameTooltip:AddLine(money(rate) .. " an hour", GREEN[1], GREEN[2], GREEN[3]) end
     if w.worth and w.n > 0 then
         GameTooltip:AddLine("Each: " .. money(w.worth / w.n)
-            .. (w.from == "vendor" and " (vendor price)" or " (auction house, after the cut)"), DIM[1], DIM[2], DIM[3])
+            .. (w.from == "vendor" and " (vendor price)" or w.from == "disenchant" and " (disenchanted, on average and after the cut)"
+                or " (auction house, after the cut)"), DIM[1], DIM[2], DIM[3], true)
     end
     if w.from == "vendor" and not old and D.Latest(w.id) then
-        GameTooltip:AddLine((D.SoldPerDay(w.id) or 0) < CL.Get("sales") and "It rarely sells at the auction house, so that price isn't used."
+        GameTooltip:AddLine(select(2, CL.ItemInfo(w.id)) == 2 and self:Disenchant(w.id) and "A vendor pays more than disenchanting it gives."
+            or (D.SoldPerDay(w.id) or 0) < CL.Get("sales") and "It rarely sells at the auction house, so that price isn't used."
             or "A vendor pays more than the auction house.", DIM[1], DIM[2], DIM[3], true)
     end
     GameTooltip:Show()
@@ -585,6 +627,9 @@ function T:RefreshBox()
     for i = #f.cells + 1, #list do rest = rest + list[i].worth end
     if rest > 0 then more[1] = ("+%d more, %s"):format(#list - #f.cells, CL.Money(rest)) end
     if run and self:Coins(run) > 0 then more[#more + 1] = "coins " .. CL.Money(run.coins) end
+    f.early = run ~= nil and self:Elapsed(run) < 60
+    local before = f.early and self:Before(self:Zone(run))
+    if before then more = { "last time here " .. before .. " /h" } end
     f.more:SetText(table.concat(more, "   "))
     f:SetHeight(76 + (#list > 0 and 21 or 0) + (#more > 0 and 16 or 0))
     f.more:ClearAllPoints()
@@ -973,10 +1018,11 @@ function T:Tick()
         list, made = self:Result(run)
     end
     local zone, rate = run and self:Zone(run) or here(), money(self:PerHour(made, secs))
-    local last = secs < 60 and self:LastIn(zone)
-    local before = last and money(self:PerHour(select(2, self:Saved(last)), last.secs))
+    local before = secs < 60 and self:Before(zone)
+    local wait, why = noRate(run, made, secs)
     if onBox then
         local f = self.box
+        if f.early and secs >= 60 then self:RefreshBox() end
         f.clock:SetText(CL.Clock(secs))
         f.go.fs:SetText(label)
         f.stop:SetShown(run ~= nil)
@@ -984,7 +1030,8 @@ function T:Tick()
         f.zone:SetWidth(state == "not counting" and 122 or 140)
         f.state:SetText(run and run.away and "away" or state)
         f.state:SetTextColor(color[1], color[2], color[3])
-        f.rate:SetText(rate ~= "-" and rate .. "|cffa8967a /h|r" or before and "|cffa8967alast time |r" .. before .. "|cffa8967a /h|r" or "")
+        f.rate:SetText(not wait and rate .. "|cffa8967a /h|r" or run and "|cffa8967a" .. (secs < 60 and "/h " or "") .. wait .. "|r"
+            or before and "|cffa8967alast time |r" .. before .. "|cffa8967a /h|r" or "")
         f.made:SetText(made >= 1 and money(made) or "")
     end
     if not onPage then return end
@@ -998,6 +1045,7 @@ function T:Tick()
         list, made = self:Saved(old)
         r.made:SetText(money(made))
         r.rate:SetText(money(self:PerHour(made, old.secs)))
+        r.rate:SetTextColor(GREEN[1], GREEN[2], GREEN[3])
         r.note:SetText(CL.db.tracker.prices == "today" and "At today's prices, after the auction house cut."
             or old.items and "At that day's prices, after the auction house cut."
             or "From the first beta, which didn't save the value of each item.")
@@ -1008,9 +1056,11 @@ function T:Tick()
         r.state:SetText((run and zone ~= "" and zone .. ", " or "") .. state)
         r.state:SetTextColor(color[1], color[2], color[3])
         r.made:SetText(money(made))
-        r.rate:SetText(rate)
+        r.rate:SetText(wait or rate)
+        local c = wait and DIM or GREEN
+        r.rate:SetTextColor(c[1], c[2], c[3])
         r.note:SetText(before and ("Last time in %s: %s an hour."):format(zone, before)
-            or "At the latest prices, after the 5% auction house cut.")
+            or run and why or "At the latest prices, after the 5% auction house cut.")
     end
     local lucky = list[1] and list[1].worth and self:Lucky(list, made)
     -- the zones when there were several, else a lucky find (the list marks it too)

@@ -27,13 +27,21 @@ Every item that sells at least 50 a day and is High or Low now, with sales per d
 
 ![The Scanner](docs/scanner.png)
 
+### Plan
+What to do with each thing in your bags: list it and at what price, keep it for a craft, disenchant it, or sell it to a vendor. The same list shows in a small box while the auction house is open. Next to it are bargains from your last scan, such as things listed for less than a vendor pays.
+
+At the top: the cooldowns of transmutes, Mooncloth and refined salt on all your characters. Copperline tells you when one is ready and which materials you still need. Open your profession window once on each character so it knows what they can make.
+
 ### Tracker
-See what a farming run is worth. Press Start, and everything you pick up that sells is counted, looted coins included: how many, what it is worth after the auction house cut, and gold an hour. A small box on screen shows the most valuable finds while you run around. Leave items out with a click, or count only the ones on your own list. The clock stops when the game marks you as away, and carries on when you are back.
+See what a farming run is worth. Press Start, and everything you pick up that sells is counted, looted coins included: how many, what it is worth after the auction house cut, and gold an hour. Green gear counts at what disenchanting it gives. A small box on screen shows the most valuable finds while you run around. Leave items out with a click, or count only the ones on your own list. The clock stops when the game marks you as away, and carries on when you are back.
 
 Runs are saved with their zone. Open one to see what you got, and switch all of them between the prices of that day and today's to see which farm pays best now.
 
 ### Almanac
 What each zone gives an hour, added up from your own runs. Look up a zone to see what you find there, or an item to see where you find most of it. Herbs, mining, skinning and mobs are kept apart, and gold is shown at that day's prices or today's.
+
+### Sales
+What you earned and spent at the auction house, day by day and item by item, and how your prices compare with the market that day. What you bought and haven't sold yet is listed with its break-even price. It uses the record Goldwright keeps of your auction mail, so open your mailbox now and then.
 
 ### Best time to post
 Prices and units listed by hour of the day, in your own time, with the four quietest hours marked.
@@ -48,10 +56,10 @@ The first items of your watchlist on screen (five unless you change it), as a sm
 ![The widget as a strip](docs/widget-strip.png)
 
 ### Settings
-The page the window opens on, the size of everything, how many items the widget shows, the levels for High and Low, what the Scanner and the Tracker count, and what is saved on your computer. Open it at the top right of the window, or right-click the minimap button.
+The page the window opens on, the size of everything, how many items the widget shows, the levels for High and Low, what the Scanner and the Tracker count, reminders, and what is saved on your computer. Open it at the top right of the window, or right-click the minimap button.
 
 ### Export and import
-Your watchlist, price history and runs as one code, in Settings. Paste it on another computer to add what is missing there, or keep it as a backup.
+Your watchlist, price history, runs and cooldowns as one code, in Settings. Paste it on another computer to add what is missing there, or keep it as a backup.
 
 ## Install
 Copy the `Copperline` folder to `World of Warcraft/_forever_/Interface/AddOns` and restart the game.
@@ -62,9 +70,11 @@ Copy the `Copperline` folder to `World of Warcraft/_forever_/Interface/AddOns` a
 | `/cpl` or `/copperline` | open or close |
 | `/cpl <item name>` | watch an item |
 | `/cpl home` | the Home page |
+| `/cpl plan` | the Plan page |
 | `/cpl scan` | the Scanner |
 | `/cpl tracker` | the Tracker |
 | `/cpl almanac` | the Almanac |
+| `/cpl sales` | the Sales page |
 | `/cpl settings` | the settings |
 | `/cpl export` or `import` | your data as a code |
 | `/cpl start`, `pause` or `stop` | control a run |

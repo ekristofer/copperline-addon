@@ -17,6 +17,9 @@ Scanner.lua
 Tracker.lua
 Almanac.lua
 Home.lua
+Cooldowns.lua
+Plan.lua
+Sales.lua
 Settings.lua
 Share.lua
 Widget.lua

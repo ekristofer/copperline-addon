@@ -4,7 +4,7 @@
 -- The code: "CPL1", sections joined by Z, and a checksum. Numbers are base 36 in small letters and names are hex, so
 -- the capitals are free to separate things: Z sections, Y records, X fields, W lists, V parts, U pairs. Without any
 -- other characters it survives mail, chat apps and line breaks.
--- Sections: watched ids; prices per house; the Tracker's own list; what it leaves out; zone names; runs.
+-- Sections: watched ids; prices per house; the Tracker's own list; what it leaves out; zone names; runs; cooldowns.
 
 local _, CL = ...
 local D, text = CL.Data, CL.Text
@@ -51,6 +51,8 @@ local function writeDays(id, days)
     return table.concat(out, "W")
 end
 
+local COOLDOWNS = { "transmute", "mooncloth", "salt" }
+
 function X:Write()
     D.RecordAll()
     local db, t = CL.db, CL.db.tracker
@@ -75,7 +77,7 @@ function X:Write()
     for _, run in ipairs(t.runs) do
         local items, got, legs, n = {}, {}, {}, 0
         for _, w in ipairs(run.items or {}) do
-            items[#items + 1] = b36(w.id) .. "V" .. b36(w.n) .. "V" .. b36(w.worth) .. (w.from == "vendor" and "V1" or "")
+            items[#items + 1] = b36(w.id) .. "V" .. b36(w.n) .. "V" .. b36(w.worth) .. (w.from == "vendor" and "V1" or w.from == "disenchant" and "V2" or "")
         end
         for id, count in pairs(run.got or {}) do got[#got + 1] = b36(id) .. "V" .. b36(count) end
         for _ in pairs(run.legs or {}) do n = n + 1 end
@@ -90,10 +92,18 @@ function X:Write()
             zone(run.zone), kinds[run.kind] or "", table.concat(items, "W"), table.concat(legs, "W"), table.concat(got, "W") }, "X")
     end
 
+    local cool = {}
+    for char, list in pairs(db.cooldowns) do
+        for i, kind in ipairs(COOLDOWNS) do
+            local e = list[kind]
+            if e then cool[#cool + 1] = table.concat({ hex(char), b36(i), b36(e.ready), (ids(e.known, function(spell) return spell end):gsub("Y", "W")) }, "X") end
+        end
+    end
+
     local body = table.concat({
         ids(db.watch, function(_, w) return w.id end), table.concat(houses, "Y"),
         ids(t.items, function(_, w) return w.id end), ids(t.ignore, function(id) return id end),
-        table.concat(zones, "Y"), table.concat(runs, "Y"),
+        table.concat(zones, "Y"), table.concat(runs, "Y"), table.concat(cool, "Y"),
     }, "Z")
     return self.PREFIX .. body .. "Z" .. checksum(body)
 end
@@ -140,7 +150,7 @@ local function readRun(s, zones)
         local id, n, worth = num(p[1]), num(p[2]), num(p[3])
         if not (id and n and n > 0 and worth) then return nil end
         run.items = run.items or {}
-        run.items[#run.items + 1] = { id = id, n = n, worth = worth, from = p[4] and "vendor" or "ah" }
+        run.items[#run.items + 1] = { id = id, n = n, worth = worth, from = p[4] == "2" and "disenchant" or p[4] and "vendor" or "ah" }
         all[id] = n
     end
     for _, v in ipairs(split(f[9] or "", "W")) do
@@ -177,8 +187,8 @@ function X:Read(code)
     local body, sum = code:match("^CPL1(.*)Z([0-9a-z]+)$")
     if not body or checksum(body) ~= sum then return nil, "part" end
     local s = split(body, "Z")
-    for i = 1, 6 do s[i] = s[i] or "" end
-    local data = { watch = readIds(s[1]), prices = {}, items = readIds(s[3]), ignore = readIds(s[4]), runs = {} }
+    for i = 1, 7 do s[i] = s[i] or "" end
+    local data = { watch = readIds(s[1]), prices = {}, items = readIds(s[3]), ignore = readIds(s[4]), runs = {}, cooldowns = {} }
     for _, h in ipairs(split(s[2], "Y")) do
         local f = split(h, "X")
         local key = unhex(f[1])
@@ -198,6 +208,15 @@ function X:Read(code)
     local zones = {}
     for i, z in ipairs(split(s[5], "Y")) do zones[i] = unhex(z) or "?" end
     for _, r in ipairs(split(s[6], "Y")) do data.runs[#data.runs + 1] = readRun(r, zones) end
+    for _, r in ipairs(split(s[7], "Y")) do
+        local f, known = split(r, "X"), {}
+        local char, kind, ready = unhex(f[1]), COOLDOWNS[num(f[2]) or 0], num(f[3])
+        for _, v in ipairs(split(f[4] or "", "W")) do
+            local craft = CL.Cooldowns.CRAFTS[num(v) or 0]
+            if craft and craft.kind == kind then known[num(v)] = true end
+        end
+        if char and kind and ready and next(known) then data.cooldowns[#data.cooldowns + 1] = { char = char, kind = kind, ready = ready, known = known } end
+    end
     return data
 end
 
@@ -233,6 +252,14 @@ function X:Merge(data, dry)
     if not dry then
         for _, id in ipairs(data.items) do CL.Tracker:Add(id) end
         for _, id in ipairs(data.ignore) do if not CL.Tracker:Tracking(id) then t.ignore[id] = true end end
+        for _, c in ipairs(data.cooldowns or {}) do
+            local all = db.cooldowns
+            all[c.char] = all[c.char] or {}
+            local own = all[c.char][c.kind] or { known = {}, ready = 0 }
+            all[c.char][c.kind] = own
+            own.ready = math.max(own.ready, c.ready)
+            for spell in pairs(c.known) do own.known[spell] = true end
+        end
     end
     -- the same run: stopped at the same second and as long
     local have = {}

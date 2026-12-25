@@ -10,7 +10,7 @@ local WIDTH, HEIGHT = 760, 470
 local LIST_W, ROW_H, ROWS, HEAD_H = 262, 38, 8, 20
 local CHART_W, CHART_H = 392, 210
 local TOP = 62
-local function pages() return { home = CL.Home, scanner = CL.Scanner, tracker = CL.Tracker, almanac = CL.Almanac, settings = CL.Settings } end
+local function pages() return { home = CL.Home, plan = CL.Plan, sales = CL.Sales, scanner = CL.Scanner, tracker = CL.Tracker, almanac = CL.Almanac, settings = CL.Settings } end
 local GOLD, EDGE = CL.GOLD, CL.EDGE
 local text, setChosen = CL.Text, CL.Choose
 local WHITE = "Interface\\Buttons\\WHITE8x8"
@@ -173,7 +173,7 @@ local function createSearch(self, f)
     e:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
     e:SetBackdropColor(0.03, 0.02, 0.015, 1)
     e:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 0.6)
-    e:SetSize(LIST_W - 52, 24)
+    e:SetSize(158, 24)
     e:SetPoint("TOPLEFT", 64, -30)
     e:SetFontObject(ChatFontNormal)
     e:SetTextInsets(8, 8, 0, 0)
@@ -252,8 +252,9 @@ end
 -- The pages, beside the search box, and the settings at the far right.
 local function createPages(self, f)
     self.pages = {}
-    local x = 284
-    for _, p in ipairs({ { "home", "Home", 52 }, { "list", "Watchlist", 72 }, { "scanner", "Scanner", 62 }, { "tracker", "Tracker", 60 }, { "almanac", "Almanac", 64 } }) do
+    local x = 230
+    for _, p in ipairs({ { "home", "Home", 50 }, { "plan", "Plan", 44 }, { "list", "Watchlist", 72 }, { "scanner", "Scanner", 62 }, { "tracker", "Tracker", 60 },
+        { "almanac", "Almanac", 64 }, { "sales", "Sales", 48 } }) do
         local b = CL.Button(f, p[3], p[2], function() W:SetPage(p[1]) end)
         b:SetPoint("TOPLEFT", x, -32)
         x = x + p[3] + 3
@@ -455,7 +456,7 @@ function W:Refresh()
     for _, b in ipairs(self.pages) do setChosen(b, b.page == self.page) end
     self.list:SetShown(self.page == "list")
     for name, page in pairs(pages()) do page.page:SetShown(self.page == name) end
-    self.search.hint:SetText(self.page == "tracker" and "Add to my list..." or (self.page == "almanac" or self.page == "home") and "Find an item..." or "Add an item...")
+    self.search.hint:SetText(self.page == "tracker" and "Add to my list..." or (self.page == "almanac" or self.page == "home" or self.page == "sales" or self.page == "plan") and "Find an item..." or "Add an item...")
     if self.page ~= "list" then
         self.detail:Hide()
         self.empty:Hide()
@@ -728,7 +729,7 @@ end
 
 -- On the Tracker page the search box, dragged items and links go to the Tracker.
 function W:Add(id)
-    if self.page == "home" then -- just looking
+    if self.page == "home" or self.page == "sales" or self.page == "plan" then -- just looking
         self.search:SetText("")
         self.search:ClearFocus()
         self:Search("")
